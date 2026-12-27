@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>阶段二 数据建模文档</title><style>
+body { font-family: "宋体", SimSun, serif; font-size: 11pt; color: #1F2937; line-height: 1.55; }
+h1 { font-family: "微软雅黑", "Microsoft YaHei", sans-serif; font-size: 20pt; color: #1F3864; text-align: center; margin: 6pt 0 4pt 0; }
+.subtitle { font-family: "微软雅黑", "Microsoft YaHei", sans-serif; font-size: 12pt; color: #2F5597; text-align: center; text-indent: 0; margin: 0 0 10pt 0; }
+h2 { font-family: "微软雅黑", "Microsoft YaHei", sans-serif; font-size: 14pt; color: #1F4E79; margin: 12pt 0 5pt 0; padding-bottom: 3pt; border-bottom: 1.5pt solid #2F5597; }
+h3 { font-family: "微软雅黑", "Microsoft YaHei", sans-serif; font-size: 11.5pt; color: #2F5597; margin: 8pt 0 3pt 0; }
+p { text-indent: 2em; margin: 4pt 0; }
+p.noindent { text-indent: 0; }
+ul, ol { margin: 3pt 0 3pt 0; }
+li { margin: 2pt 0; }
+table { border-collapse: collapse; width: 100%; font-family: "微软雅黑", "Microsoft YaHei", sans-serif; font-size: 9pt; margin: 5pt 0 8pt 0; }
+th { background-color: #DCE6F1; color: #1F3864; border: 0.75pt solid #8EA9DB; padding: 3pt 4pt; text-align: center; font-weight: bold; }
+td { border: 0.75pt solid #8EA9DB; padding: 3pt 4pt; vertical-align: top; }
+td.c { text-align: center; }
+.caption { font-family: "微软雅黑", "Microsoft YaHei", sans-serif; font-size: 10pt; color: #333333; text-align: center; text-indent: 0; margin: 3pt 0 8pt 0; }
+.figure { text-align: center; text-indent: 0; margin: 6pt 0 2pt 0; }
+pre { font-family: "Consolas", "Courier New", monospace; font-size: 8.5pt; background-color: #F5F7FA; border: 0.75pt solid #C9D6EA; padding: 6pt 8pt; line-height: 1.35; white-space: pre-wrap; margin: 4pt 0 8pt 0; }
+.code { font-family: "Consolas", "Courier New", monospace; font-size: 9.5pt; }
+.small { font-size: 10pt; color: #333333; }
+.kv { width: 100%; font-size: 10pt; }
+.kv td { text-align: center; }
+.kv .k { background-color: #EAF1FB; font-weight: bold; color: #1F3864; width: 14%; }
+</style></head>
+<body>
+
+<h1>《面向对象程序设计》课程设计 · 第一次任务</h1>
+<p class="subtitle">阶段二　数据建模文档——从 PlayerState 到游戏对象体系（mygame.model）</p>
+
+<table class="kv">
+<tr>
+  <td class="k">姓　名</td><td>***</td>
+  <td class="k">学　号</td><td>***</td>
+  <td class="k">班　级</td><td>软件工程252班</td>
+</tr>
+<tr>
+  <td class="k">小组名称</td><td>不编译不会队</td>
+  <td class="k">完成阶段</td><td>任务一 · 阶段二（建模）</td>
+  <td class="k">日　期</td><td>2026.12.22</td>
+</tr>
+</table>
+
+<h2>一、阶段概述</h2>
+<p>本阶段对应指导文档阶段二“建模：从 PlayerState 到游戏对象体系”。阶段一只有一个方块，状态都写在 PlayerState 中；阶段二在 <span class="code">mygame.model</span> 新增 15 个类，把“单个方块的状态”扩展为完整游戏对象体系与统一规则容器 GameState，为阶段三控制器、阶段四渲染分层提供稳定数据模型。阶段一基线类原样保留，每步均可编译并通过测试。</p>
+<ul>
+<li><b>模型层零 Swing / AWT 依赖：</b>碰撞盒用 record 重写，颜色用 int 的 RGB 值表示；精灵只保存状态与行为，不含 draw 方法，规则可在无窗口环境下测试。</li>
+<li><b>常量单一来源、值对象不可变：</b>世界尺寸、重力、速度、分数、时限等集中在 GameConfig；Bounds 与 GameConfig.Platform 均为不可变 record。</li>
+<li><b>继承 / 组合 / 聚合分工明确：</b>is-a 用继承（各精灵 → Sprite），同生命周期部分用组合，可独立存在用聚合。</li>
+<li><b>并发安全：</b>精灵列表用 CopyOnWriteArrayList，计分加锁，生命 / 时间 / 结果用 volatile，金币计数用 AtomicInteger，结果结算用闩锁保证只通知一次。</li>
+</ul>
+
+<p><b>阶段成果：</b>常量与值对象 GameConfig、Bounds（含 Platform 记录）；精灵 7 类 Sprite、AnimatedSprite、Player、Enemy、Coin、Ball、Particle；规则容器 GameState；生成器与规则 EnemySpawner、BonusCoinSpawner、PearlSpawnRule；存档 HighScoreStore、InvalidSaveFileException；3 个测试类 30 项（连阶段一 5 项共 35 项全过）；阶段一基线保留。</p>
+
+<h2>二、工程结构与实现结果</h2>
+<h3>2.1 工程目录结构</h3>
+<pre>第一次任务_阶段二_建模/   （基于阶段一，旧类与旧测试保留）
+├─ pom.xml、logs/
+├─ src/main/java/mygame/     GameWindow、GameScreen、PlayerState
+│  ├─ GameLogger、CrashHandler        （阶段一基线）
+│  └─ model/                 阶段二新增 15 个类
+│     ├─ GameConfig.java      常量 + 嵌套 Platform 记录
+│     ├─ Bounds.java          不可变碰撞盒
+│     ├─ Sprite.java          抽象精灵基类
+│     ├─ AnimatedSprite.java  抽象帧动画精灵
+│     ├─ Player.java          玩家
+│     ├─ Enemy.java           敌人（含枚举 Behaviour）
+│     ├─ Coin.java / Ball.java / Particle.java
+│     ├─ GameState.java       规则容器
+│     ├─ EnemySpawner.java    敌人生成器线程（Runnable）
+│     ├─ BonusCoinSpawner.java  金币生成器线程（Runnable）
+│     ├─ PearlSpawnRule.java  随机金币规则（可注入种子）
+│     ├─ HighScoreStore.java  最高分存档、坏档隔离
+│     └─ InvalidSaveFileException.java  受检异常
+└─ src/test/java/mygame/      PlayerStateTest（5 项）
+   └─ model/   BoundsTest（9 项）、GameStateTest（13 项）、
+               HighScoreStoreTest（8 项）</pre>
+
+<h3>2.2 类清单与职责</h3>
+
+<table>
+<tr>
+<th width="8%">序号</th>
+<th width="23%">类名</th>
+<th width="11%">类型</th>
+<th width="29%">核心职责</th>
+<th width="29%">关键成员（节选）</th>
+</tr>
+<tr>
+<td class="c">1</td>
+<td>GameConfig</td>
+<td class="c">final 类</td>
+<td>全部数值常量的唯一来源；定义平台列表</td>
+<td>WORLD_WIDTH、GRAVITY、TARGET_SCORE、PLATFORMS、嵌套 record Platform</td>
+</tr>
+<tr>
+<td class="c">2</td>
+<td>Bounds</td>
+<td class="c">record</td>
+<td>不可变碰撞盒，替代图形库矩形</td>
+<td>x、y、width、height；intersects()、contains()</td>
+</tr>
+<tr>
+<td class="c">3</td>
+<td>Sprite</td>
+<td class="c">抽象类</td>
+<td>所有精灵的抽象基类：位置、速度、尺寸、存活、落地</td>
+<td>x、y、vx、vy、alive、onGround；update()、move()、bounds()、placeAt()</td>
+</tr>
+<tr>
+<td class="c">4</td>
+<td>AnimatedSprite</td>
+<td class="c">抽象类</td>
+<td>帧动画状态：只回答“当前第几帧”</td>
+<td>frameCount、frame、ticksPerFrame；advanceAnimation()、getFrame()</td>
+</tr>
+<tr>
+<td class="c">5</td>
+<td>Player</td>
+<td class="c">类</td>
+<td>玩家：每帧推进、跳跃、朝向、受击闪烁</td>
+<td>WIDTH、HEIGHT、speed、facingLeft；jump()、hit()、flashAlpha()</td>
+</tr>
+<tr>
+<td class="c">6</td>
+<td>Enemy</td>
+<td class="c">类</td>
+<td>敌人：追击与巡逻两种行为；颜色用 int 表示</td>
+<td>SIZE、speed、baseSpeed、tint、Behaviour 枚举；aimAt()、reset()</td>
+</tr>
+<tr>
+<td class="c">7</td>
+<td>Coin</td>
+<td class="c">类</td>
+<td>金币：静止，可被高亮或收集</td>
+<td>SIZE、自增 id、highlighted；setHighlighted()</td>
+</tr>
+<tr>
+<td class="c">8</td>
+<td>Ball</td>
+<td class="c">类</td>
+<td>石球：场地内反弹，被玩家推开</td>
+<td>SIZE、tint；bounceInside()、bounceAwayFrom()、warningLightOn()</td>
+</tr>
+<tr>
+<td class="c">9</td>
+<td>Particle</td>
+<td class="c">类</td>
+<td>粒子：重力 + 阻力 + 寿命，耗尽后请求移除</td>
+<td>SIZE、MAX_FALL、tint；lifeRatio()</td>
+</tr>
+<tr>
+<td class="c">10</td>
+<td>GameState</td>
+<td class="c">类</td>
+<td>规则容器：精灵列表、分数、生命、倒计时、胜负、重置、边界约束</td>
+<td>sprites、score、lives、timeLeft、roundOver；collectPearl()、tick()、finishRound()</td>
+</tr>
+<tr>
+<td class="c">11</td>
+<td>EnemySpawner</td>
+<td class="c">线程类</td>
+<td>敌人生成器线程（实现 Runnable）：定时造敌入队，每 3 只出 1 只巡逻怪</td>
+<td>queue、liveEnemyCount、maxEnemies、intervalMs；makeEnemy()</td>
+</tr>
+<tr>
+<td class="c">12</td>
+<td>BonusCoinSpawner</td>
+<td class="c">线程类</td>
+<td>奖励金币生成器线程（实现 Runnable）：在随机平台上补金币</td>
+<td>queue、liveCoinCount、maxCoins；makeCoin()</td>
+</tr>
+<tr>
+<td class="c">13</td>
+<td>PearlSpawnRule</td>
+<td class="c">类</td>
+<td>随机撒币规则：可注入随机种子以复现测试</td>
+<td>MARGIN、Random；nextPearl()</td>
+</tr>
+<tr>
+<td class="c">14</td>
+<td>HighScoreStore</td>
+<td class="c">类</td>
+<td>最高分存档：解析校验、读写、坏档隔离、通知注入</td>
+<td>MAGIC、file、notifier；parse()、load()、loadOrFresh()、saveQuietly()</td>
+</tr>
+<tr>
+<td class="c">15</td>
+<td>InvalidSaveFile<br>Exception</td>
+<td class="c">异常类</td>
+<td>存档格式非法时抛出的受检异常</td>
+<td>两个构造器</td>
+</tr>
+</table>
+
+<h3>2.3 测试与验收结果</h3>
+<p>执行 <span class="code">mvn test</span>：4 个测试类共 35 项全部通过（Failures 0、Errors 0、Skipped 0），全部为 headless 测试，不创建任何窗口。</p>
+
+<table>
+<tr>
+<th width="24%">验收项</th>
+<th width="63%">实测结果（要求见指导文档阶段二验收标准）</th>
+<th width="13%">结论</th>
+</tr>
+<tr>
+<td>PlayerStateTest（阶段一基线）</td>
+<td>5 项通过：旧类未改动，左右边界、跳跃、落地、冲刺继续全绿</td>
+<td class="c">通过</td>
+</tr>
+<tr>
+<td>BoundsTest</td>
+<td>9 项通过：相交、贴边不算相交、参数化边界表、左闭右开包含</td>
+<td class="c">通过</td>
+</tr>
+<tr>
+<td>GameStateTest</td>
+<td>13 项通过：达标 / 99 分不算胜、生命与时间归零、毫秒累计、同帧判负、重复收集、无窗口 update、结果闩锁、reset、拒绝 null、clamp、分数下限</td>
+<td class="c">通过</td>
+</tr>
+<tr>
+<td>HighScoreStoreTest</td>
+<td>8 项通过：合法解析、错误魔数 / 非数字 / 负数 / 缺行 / 多行 / null、读写往返、缺文件返回 0、坏档隔离并通知</td>
+<td class="c">通过</td>
+</tr>
+<tr>
+<td>零 Swing / AWT 依赖</td>
+<td>model 包全文搜索 javax.swing / java.awt 命中 0（首轮注释中有 2 处类名，已改中性描述，见 6.3）</td>
+<td class="c">通过</td>
+</tr>
+<tr>
+<td>工程可编译、可运行</td>
+<td>mvn test 编译通过；阶段一基线类未改动，窗口程序仍可启动</td>
+<td class="c">通过</td>
+</tr>
+</table>
+
+<h2>三、UML 类图</h2>
+<p>模型类较多，放进一张图会图幅过长、字号过小，因此按职责拆为 5 张类图（图 1～图 5），第四章再用图 6 汇总类之间的关系。图中 <span class="code">&lt;|--</span> 继承（泛化），<span class="code">*--</span> 组合，<span class="code">o--</span> 聚合，<span class="code">--&gt;</span> 关联，<span class="code">..&gt;</span> 依赖，<span class="code">..|&gt;</span> 实现接口；成员前 <span class="code">+</span> 为 public、<span class="code">-</span> 为 private、<span class="code">#</span> 为 protected。</p>
+
+<h3>3.1 精灵抽象与继承体系</h3>
+
+<p class="figure"><img src="图片/图1_精灵抽象与继承体系类图.png" width="330"></p>
+<p class="caption">图1　精灵抽象与继承体系类图</p>
+
+<p>Sprite 是全部游戏对象的抽象基类，集中定义位置、速度、尺寸、alive 与 onGround，并把每帧推进声明为抽象方法 update(double delta)。AnimatedSprite 在其上增加帧动画状态（帧数、当前帧、每帧 tick 数、是否播放），仍不加载图片、不负责绘制。Player（移动、跳跃、受击闪烁、朝向）与 Enemy（默认追击 target，可切为巡逻；内部枚举 Behaviour 取 CHASE / PATROL）继承 AnimatedSprite。</p>
+
+<h3>3.2 游戏对象与碰撞盒</h3>
+
+<p class="figure"><img src="图片/图2_游戏对象类图.png" width="540"></p>
+<p class="caption">图2　游戏对象（Coin / Ball / Particle）与 Bounds 类图</p>
+
+<p>Coin、Ball、Particle 直接继承 Sprite：Coin 静止并记录高亮；Ball 在固定场地内四边反弹，bounceAwayFrom(Bounds) 在被玩家碰到时沿中心差较大的轴弹开；Particle 受重力与阻力，寿命耗尽把 alive 置 false 待帧末移除。Bounds 为不可变 record：Sprite.bounds() 每次返回当前碰撞盒，Ball 只读取其坐标而不修改。</p>
+
+<h3>3.3 规则容器与配置</h3>
+
+<p class="figure"><img src="图片/图3_规则容器与配置类图.png" width="500"></p>
+<p class="caption">图3　规则容器 GameState 与配置 GameConfig 类图</p>
+
+<p>GameState 是整局游戏的规则容器：以 CopyOnWriteArrayList 聚合 0..* 个 Sprite，对外提供 add、removeDead、update、collectPearl、addScore、loseLife、tick、isWon、isGameOver、finishRound、reset 与 clampToWorld；它依赖 Coin 完成收集（标记 alive=false 并加 10 分），依赖 GameConfig 的常量别名。GameConfig 通过组合持有 Platform 列表，6 个平台固定写在 PLATFORMS 中。</p>
+
+<h3>3.4 生成器与生成规则</h3>
+
+<p class="figure"><img src="图片/图4_生成器与生成规则类图.png" width="540"></p>
+<p class="caption">图4　生成器与生成规则类图</p>
+
+<p>EnemySpawner 与 BonusCoinSpawner 都实现 Runnable：定时检查场上数量上限，把新建的 Enemy 或 Coin 放入 BlockingQueue，不直接修改 GameState 的精灵列表，由控制器在帧内排空队列后统一加入世界。PearlSpawnRule 只按世界尺寸与边缘留白随机计算金币坐标，提供无参和带种子两个构造器，便于测试复现。</p>
+
+<h3>3.5 最高分存档</h3>
+
+<p class="figure"><img src="图片/图5_存档类图.png" width="430"></p>
+<p class="caption">图5　最高分存档类图</p>
+
+<p>HighScoreStore 负责两行文本存档的读写：静态纯解析 parse(String) 逐项校验魔数、行数与分数范围，不合法时抛出受检异常 InvalidSaveFileException；load() 传播 IO 与格式异常；loadOrFresh() 捕获坏档后把原文件改名为 .corrupt 隔离，并通过注入的 notifier 通知视图，模型层不直接弹窗。</p>
+
+<h2>四、模型层类关系图</h2>
+<h3>4.1 关系图</h3>
+
+<p class="figure"><img src="图片/图6_模型层类关系图.png" width="530"></p>
+<p class="caption">图6　模型层类关系图（含多重性）</p>
+
+<p>图 6 去掉成员列表，只保留模型层核心类及相互关系：GameState 聚合 Sprite；Sprite 派生出 AnimatedSprite、Coin、Ball、Particle；AnimatedSprite 派生出 Player 与 Enemy；Enemy 通过 target 关联 Sprite 并组合内部枚举 Behaviour；Sprite 与 Ball 依赖 Bounds；GameState、Player、Enemy 依赖 GameConfig；GameConfig 组合 Platform。全部 22 条关系见下表。</p>
+
+<h3>4.2 类关系清单</h3>
+
+<table>
+<tr>
+<th width="7%">序号</th>
+<th width="22%">源类</th>
+<th width="14%">关系（UML）</th>
+<th width="19%">目标类</th>
+<th width="14%">多重性</th>
+<th width="24%">语义说明</th>
+</tr>
+<tr>
+<td class="c">1</td>
+<td>AnimatedSprite</td>
+<td>继承 <span class='code'>&lt;|--</span></td>
+<td>Sprite</td>
+<td class="c">—</td>
+<td>抽象类扩展：复用坐标、碰撞与放置逻辑</td>
+</tr>
+<tr>
+<td class="c">2</td>
+<td>Player</td>
+<td>继承 <span class='code'>&lt;|--</span></td>
+<td>AnimatedSprite</td>
+<td class="c">—</td>
+<td>玩家是一种动画精灵，实现自己的 update</td>
+</tr>
+<tr>
+<td class="c">3</td>
+<td>Enemy</td>
+<td>继承 <span class='code'>&lt;|--</span></td>
+<td>AnimatedSprite</td>
+<td class="c">—</td>
+<td>敌人是一种动画精灵，支持追击 / 巡逻</td>
+</tr>
+<tr>
+<td class="c">4</td>
+<td>Coin</td>
+<td>继承 <span class='code'>&lt;|--</span></td>
+<td>Sprite</td>
+<td class="c">—</td>
+<td>金币是一种精灵，每帧不移动</td>
+</tr>
+<tr>
+<td class="c">5</td>
+<td>Ball</td>
+<td>继承 <span class='code'>&lt;|--</span></td>
+<td>Sprite</td>
+<td class="c">—</td>
+<td>石球是一种精灵，带反弹行为</td>
+</tr>
+<tr>
+<td class="c">6</td>
+<td>Particle</td>
+<td>继承 <span class='code'>&lt;|--</span></td>
+<td>Sprite</td>
+<td class="c">—</td>
+<td>粒子是一种精灵，带寿命</td>
+</tr>
+<tr>
+<td class="c">7</td>
+<td>GameConfig</td>
+<td>组合 <span class='code'>*--</span></td>
+<td>Platform</td>
+<td class="c">1 → 0..*</td>
+<td>Platform 为嵌套 record，随配置存在；PLATFORMS 共 6 项</td>
+</tr>
+<tr>
+<td class="c">8</td>
+<td>Enemy</td>
+<td>组合 <span class='code'>*--</span></td>
+<td>Behaviour</td>
+<td class="c">1 → 1</td>
+<td>内部枚举，表示 CHASE / PATROL 行为状态</td>
+</tr>
+<tr>
+<td class="c">9</td>
+<td>GameState</td>
+<td>聚合 <span class='code'>o--</span></td>
+<td>Sprite</td>
+<td class="c">1 → 0..*</td>
+<td>sprites 列表持有精灵；帧末 removeDead 统一清理</td>
+</tr>
+<tr>
+<td class="c">10</td>
+<td>Enemy</td>
+<td>关联 <span class='code'>--&gt;</span></td>
+<td>Sprite</td>
+<td class="c">0..* → 0..1</td>
+<td>target 引用追击目标，可为空</td>
+</tr>
+<tr>
+<td class="c">11</td>
+<td>GameState</td>
+<td>依赖 <span class='code'>..&gt;</span></td>
+<td>Coin</td>
+<td class="c">—</td>
+<td>collectPearl(Coin) 标记移除、加分、计数</td>
+</tr>
+<tr>
+<td class="c">12</td>
+<td>GameState</td>
+<td>依赖 <span class='code'>..&gt;</span></td>
+<td>GameConfig</td>
+<td class="c">—</td>
+<td>常量别名与 platforms() 引用配置</td>
+</tr>
+<tr>
+<td class="c">13</td>
+<td>Sprite</td>
+<td>依赖 <span class='code'>..&gt;</span></td>
+<td>Bounds</td>
+<td class="c">—</td>
+<td>bounds() 创建并返回不可变碰撞盒</td>
+</tr>
+<tr>
+<td class="c">14</td>
+<td>Ball</td>
+<td>依赖 <span class='code'>..&gt;</span></td>
+<td>Bounds</td>
+<td class="c">—</td>
+<td>bounceAwayFrom() 读取对方坐标计算反弹</td>
+</tr>
+<tr>
+<td class="c">15</td>
+<td>Player</td>
+<td>依赖 <span class='code'>..&gt;</span></td>
+<td>GameConfig</td>
+<td class="c">—</td>
+<td>读取重力、跳跃初速、最大下落速度、玩家速度</td>
+</tr>
+<tr>
+<td class="c">16</td>
+<td>Enemy</td>
+<td>依赖 <span class='code'>..&gt;</span></td>
+<td>GameConfig</td>
+<td class="c">—</td>
+<td>读取重力、世界宽度、最大下落速度</td>
+</tr>
+<tr>
+<td class="c">17</td>
+<td>EnemySpawner</td>
+<td>依赖 <span class='code'>..&gt;</span></td>
+<td>Enemy、GameConfig</td>
+<td class="c">—</td>
+<td>makeEnemy() 创建敌人；读取上限、间隔、巡逻频率</td>
+</tr>
+<tr>
+<td class="c">18</td>
+<td>BonusCoinSpawner</td>
+<td>依赖 <span class='code'>..&gt;</span></td>
+<td>Coin、GameConfig</td>
+<td class="c">—</td>
+<td>makeCoin() 创建金币；读取平台列表与金币上限</td>
+</tr>
+<tr>
+<td class="c">19</td>
+<td>PearlSpawnRule</td>
+<td>依赖 <span class='code'>..&gt;</span></td>
+<td>Coin、GameConfig</td>
+<td class="c">—</td>
+<td>nextPearl() 创建金币；读取世界宽高与金币尺寸</td>
+</tr>
+<tr>
+<td class="c">20</td>
+<td>HighScoreStore</td>
+<td>依赖 <span class='code'>..&gt;</span></td>
+<td>InvalidSaveFile<br>Exception</td>
+<td class="c">—</td>
+<td>parse() 校验失败时抛出受检异常</td>
+</tr>
+<tr>
+<td class="c">21</td>
+<td>EnemySpawner</td>
+<td>实现 <span class='code'>..|&gt;</span></td>
+<td>Runnable</td>
+<td class="c">—</td>
+<td>作为敌人生产者线程运行</td>
+</tr>
+<tr>
+<td class="c">22</td>
+<td>BonusCoinSpawner</td>
+<td>实现 <span class='code'>..|&gt;</span></td>
+<td>Runnable</td>
+<td class="c">—</td>
+<td>作为金币生产者线程运行</td>
+</tr>
+</table>
+
+<h3>4.3 关系语义说明</h3>
+<p>继承用于 is-a：6 条继承全部指向 Sprite 体系，子类复用坐标、碰撞、放置等通用逻辑，只重写 update(double)。组合用于同生命周期的部分：Platform 嵌套于 GameConfig，Behaviour 枚举嵌套于 Enemy。聚合用于可独立存在的部分：GameState 只持有精灵引用，精灵由控制器创建、在帧末移除。关联用于长期持有引用：Enemy.target 可为空，故多重性为 0..* → 0..1。依赖用于方法参数、返回值、局部使用或静态常量引用，如 Sprite.bounds() 新建 Bounds、GameState.collectPearl(Coin)。Bounds 与 Platform 只打包不可变数据，选用 record 自动获得构造器、访问器、equals、hashCode 与 toString，且不依赖图形库。</p>
+
+<h2>五、关键设计要点</h2>
+<h3>5.1 Sprite：所有精灵的公共状态与行为</h3>
+
+<table>
+<tr>
+<th width="27%">成员</th>
+<th width="15%">类型</th>
+<th width="58%">说明</th>
+</tr>
+<tr>
+<td class="c">x、y；vx、vy</td>
+<td class="c">int</td>
+<td>左上角坐标与速度（像素 / 帧）；x、vx 向右为正，y、vy 向下为正</td>
+</tr>
+<tr>
+<td class="c">width、height</td>
+<td class="c">final int</td>
+<td>宽高，创建后不可变</td>
+</tr>
+<tr>
+<td class="c">alive</td>
+<td class="c">boolean</td>
+<td>存活标志；false 表示请求在帧末移除</td>
+</tr>
+<tr>
+<td class="c">prevY、onGround</td>
+<td class="c">int / boolean</td>
+<td>本帧起始 y（单向平台穿越判定）；是否站在支撑面上</td>
+</tr>
+<tr>
+<td class="c">update(double delta)</td>
+<td class="c">abstract void</td>
+<td>每帧推进，子类给出各自运动规则</td>
+</tr>
+<tr>
+<td class="c">move(double delta)</td>
+<td class="c">void</td>
+<td>先记录 prevY，再按速度平移</td>
+</tr>
+<tr>
+<td class="c">bounds()、intersects(Sprite)</td>
+<td class="c">Bounds / boolean</td>
+<td>返回当前不可变碰撞盒；相交判定委托 bounds().intersects（左闭右开）</td>
+</tr>
+<tr>
+<td class="c">placeAt(int newX, int newY)</td>
+<td class="c">void</td>
+<td>传送精灵；越界抛 IllegalArgumentException</td>
+</tr>
+</table>
+
+<h3>5.2 GameState：规则与并发设计</h3>
+
+<table>
+<tr>
+<th width="25%">成员</th>
+<th width="26%">类型 / 做法</th>
+<th width="49%">设计说明</th>
+</tr>
+<tr>
+<td>sprites</td>
+<td>CopyOnWriteArrayList</td>
+<td>写时复制列表：遍历期间生成线程仍可安全添加；removeDead() 用 removeIf 清理</td>
+</tr>
+<tr>
+<td>score</td>
+<td>int + scoreLock</td>
+<td>所有加分 / 扣分在 synchronized(scoreLock) 内完成，Math.max(0, …) 保证下限为 0</td>
+</tr>
+<tr>
+<td>lives、timeLeft</td>
+<td>volatile int</td>
+<td>初始 3 条生命、45 秒；loseLife() 递减最低为 0</td>
+</tr>
+<tr>
+<td>msSinceTick</td>
+<td>long</td>
+<td>累计不足 1 秒的毫秒零头，跨帧保留，避免逐帧取整丢时间</td>
+</tr>
+<tr>
+<td>roundOver、lastRoundWon</td>
+<td>volatile boolean</td>
+<td>结算闩锁与结果；finishRound() 仅首次调用生效，之后返回 false</td>
+</tr>
+<tr>
+<td>pearlsCollected</td>
+<td>AtomicInteger</td>
+<td>已收集金币数，支持并发自增</td>
+</tr>
+<tr>
+<td>collectPearl(Coin c)</td>
+<td>void</td>
+<td>唯一收币入口：已 dead 的金币直接忽略；否则 alive=false、加 10 分、计数 +1</td>
+</tr>
+<tr>
+<td>isWon()、isGameOver()</td>
+<td>boolean</td>
+<td>isWon = score ≥ 100 且 !isGameOver；isGameOver = lives ≤ 0 或 timeLeft ≤ 0，同帧失败优先</td>
+</tr>
+<tr>
+<td>reset()、clampToWorld(Sprite)</td>
+<td>void</td>
+<td>清空精灵并复位全部状态；把精灵按世界边界夹回（不出左右、不穿顶、不穿地）</td>
+</tr>
+</table>
+
+<h3>5.3 倒计时与胜负判定</h3>
+<pre>// 毫秒零头累计满 1 秒才扣 1 秒，避免逐帧取整丢时间
+public void tick(long elapsedMs) {
+    if (elapsedMs &lt;= 0) return;
+    msSinceTick += elapsedMs;
+    while (msSinceTick &gt;= 1000 &amp;&amp; timeLeft &gt; 0) { msSinceTick -= 1000; timeLeft--; }
+}
+public boolean isWon()     { return score &gt;= TARGET_SCORE &amp;&amp; !isGameOver(); }
+public boolean isGameOver() { return lives &lt;= 0 || timeLeft &lt;= 0; }</pre>
+<p>300+300+300+100ms 会准确扣 1 秒而不是逐帧各扣 1 秒；isWon() 内含 !isGameOver()，保证同一帧既达标又扣完生命时判负，测试 losingBeatsWinningOnTheSameFrame 专门守住这条规则。</p>
+
+<h3>5.4 存档格式与坏档降级</h3>
+<pre>DEEPREEF 1
+120</pre>
+<p>存档仅两行：第一行为魔数 DEEPREEF 1，第二行为非负整数分数。parse() 忽略空行后要求：魔数一致、非空行恰好 2 行、分数可解析且 ≥ 0，任一失败抛 InvalidSaveFileException。坏档处理：loadOrFresh() 调 load() 失败后，quarantine() 把原文件改名为同名 .corrupt 隔离；再经注入的 notifier 提示 “Your saved high score could not be read (原因). Starting fresh with 0.”，返回 0 继续启动。IO 异常与 saveQuietly() 写盘失败只记日志，不影响本局。</p>
+
+<h3>5.5 生成器的生产者—队列—消费者模型</h3>
+<pre>EnemySpawner ----+
+BonusCoinSpawner-+--> BlockingQueue&lt;Enemy / Coin&gt;
+PearlSpawnRule ---+        | 控制器每帧 drainSpawnQueues()
+                           v
+                   GameState.sprites</pre>
+<p>生成器只负责造对象入队，不直接操作精灵列表；控制器每帧固定阶段排空队列并加入世界。这样避免遍历时结构被并发修改，也让“生成”与“规则”解耦，测试可直接调用 makeEnemy() / makeCoin() / nextPearl() 验证输出。</p>
+
+<h3>5.6 PlayerState → Player 演进对照</h3>
+
+<table>
+<tr>
+<th width="14%">维度</th>
+<th width="40%">PlayerState（阶段一）</th>
+<th width="46%">Player（阶段二）</th>
+</tr>
+<tr>
+<td>包与定位</td>
+<td>mygame 包中的独立 final 类</td>
+<td>mygame.model 包，继承 AnimatedSprite</td>
+</tr>
+<tr>
+<td>常量来源</td>
+<td>类内定义 public static final double 常量</td>
+<td>统一引用 GameConfig，常量类型统一为 int</td>
+</tr>
+<tr>
+<td>每帧推进</td>
+<td>step()：加重力、移动、落地判断、自做 clamp()</td>
+<td>update(delta)：驱动动画、加重力、调用 move()；边界交给 GameState.clampToWorld()</td>
+</tr>
+<tr>
+<td>跳跃与状态</td>
+<td>void jump()；仅 onGround 与 sprint 开关</td>
+<td>boolean jump()（离地返回 false）；新增 facingLeft、hitFlashTicks、hit()、isFlashing()、flashAlpha()</td>
+</tr>
+<tr>
+<td>兼容性</td>
+<td>原类保留不删，旧测试继续运行</td>
+<td>新类独立测试，待阶段三控制器接管后再移除旧类</td>
+</tr>
+</table>
+
+<h2>六、绘图流程、AI 工具使用与小结</h2>
+<h3>6.1 UML 类图绘制流程</h3>
+<ol>
+<li><b>整理输入：</b>把 mygame.model 的 15 个源文件交给 AI，要求只按真实字段、方法与调用关系建模，不虚构成员。</li>
+<li><b>生成 Mermaid：</b>提示词要求输出 Mermaid classDiagram，标注继承、组合、聚合、关联、依赖、实现与多重性，得到 6 段源码。</li>
+<li><b>导入 draw.io：</b>Arrange → Insert → Advanced → Mermaid（或 Extras → Edit Diagram）粘贴源码，生成可编辑类图。</li>
+<li><b>调整与拆分：</b>调整节点、连线、字号与配色避免交叉截断；过长的图按职责拆分。</li>
+<li><b>导出与插入：</b>File → Export as → PNG（白底）插入 Word；同目录保留 .mmd 源码，可随时再导入 draw.io 编辑。</li>
+</ol>
+
+<h3>6.2 AI 工具使用记录</h3>
+
+<table>
+<tr>
+<th width="11%">环节</th>
+<th width="16%">工具</th>
+<th width="30%">提示要点</th>
+<th width="18%">AI 输出</th>
+<th width="25%">核验与修改</th>
+</tr>
+<tr>
+<td class="c">模型编码</td>
+<td>WorkBuddy</td>
+<td>“按指导文档阶段二实现 mygame.model 的 15 个类，补 Bounds、GameState、HighScoreStore 的 headless 测试，模型层不得依赖 Swing/AWT”</td>
+<td>15 个模型类 + 3 个测试类</td>
+<td>逐类对照字段与方法；mvn test 35 项通过；grep 复检 0 命中；修正注释中 AWT 字样</td>
+</tr>
+<tr>
+<td class="c">类图源码</td>
+<td>WorkBuddy + Mermaid</td>
+<td>“阅读 model 源码，输出 Mermaid classDiagram，标出继承、组合、聚合、关联、依赖、实现与多重性”</td>
+<td>6 段 Mermaid 类图源码</td>
+<td>对照源码修正关系标签与成员，补充多重性，拆为 6 张聚焦图</td>
+</tr>
+<tr>
+<td class="c">成图导出</td>
+<td>Mermaid CLI / draw.io</td>
+<td>“将 Mermaid 转为 PNG，白底，可在 draw.io 编辑”</td>
+<td>6 张 PNG 图片</td>
+<td>逐张检查文字截断与连线压字，调整图 1 高度与图 4 实现关系写法后重绘</td>
+</tr>
+<tr>
+<td class="c">文档整理</td>
+<td>WorkBuddy</td>
+<td>“把阶段二成果整理成数据建模文档，含类图、关系图、测试与验收记录”</td>
+<td>本文档</td>
+<td>核对图号、测试数字、关系清单与源码一致</td>
+</tr>
+</table>
+
+<h3>6.3 遇到的问题与解决</h3>
+<ul>
+<li><b>零命中误判：</b>源码未导入图形库，但 Javadoc 写了 java.awt.Rectangle / Color，按“全文搜索零命中”口径不达标。保留代码不动，注释改为“图形库的矩形类型 / 颜色对象”，复检 0 命中。</li>
+<li><b>倒计时丢毫秒：</b>逐帧 elapsedMs / 1000 取整会丢零头。改为 msSinceTick 跨帧累计，满 1000ms 扣 1 秒，并补 300+300+300+100ms 单元测试。</li>
+<li><b>坏档不能崩溃、模型不能弹窗：</b>解析失败抛受检异常；loadOrFresh() 捕获后将坏档改名 .corrupt 隔离，再经注入的 Consumer&lt;String&gt; notifier 通知视图。</li>
+<li><b>类图过大与关系表达：</b>11 类一张图过长，改按职责拆 6 张并裁剪成员；删除“Sprite 依赖 Coin 标为父类”的错误，继承统一为子类指向父类；补 GameState 1 o-- 0..* Sprite 与 Enemy 0..* --&gt; 0..1 Sprite；图 4 两条实现关系改写为 Runnable &lt;|.. X 后均正确显示。</li>
+</ul>
+
+<h3>6.4 小结</h3>
+<p>阶段二完成了从“单个 PlayerState”到“游戏对象体系 + 规则容器”的建模：以 Sprite 为抽象基类建立两层继承体系，用 GameConfig 统一常量，用 Bounds 替代图形库矩形，用 GameState 集中管理精灵、分数、生命、倒计时与胜负，用生成器与随机规则把“造对象”拆出主循环，用 HighScoreStore 完成存档与坏档隔离。模型层零 Swing / AWT 依赖，30 项新增 headless 测试与原有 5 项全部通过，类图及关系清单与源码一一对应，为阶段三控制器与阶段四渲染打下基础。</p>
+
+<h3>附：配套交付文件</h3>
+<ul class="small">
+<li>源码工程：<span class="code">第一次任务_阶段二_建模\</span>（mvn test 35 项通过）</li>
+<li>类图图片：<span class="code">阶段二_数据建模\图片\</span>（图 1～图 6，共 6 张 PNG）</li>
+<li>图形源码：<span class="code">阶段二_数据建模\UML源码\</span>（6 个 .mmd 文件，可直接粘贴到 draw.io 再编辑）</li>
+</ul>
+
+</body></html>

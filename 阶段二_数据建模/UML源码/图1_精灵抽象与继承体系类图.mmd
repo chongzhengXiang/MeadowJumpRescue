@@ -1,0 +1,57 @@
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#EAF1FB','primaryTextColor':'#1F2937','primaryBorderColor':'#2F5597','lineColor':'#44546A','secondaryColor':'#FFF7E6','tertiaryColor':'#FFFFFF','fontSize':'14px'}}}%%
+classDiagram
+direction TB
+
+class Sprite {
+  <<abstract>>
+  +int x
+  +int y
+  +int vx
+  +int vy
+  +int width
+  +int height
+  +boolean alive
+  +boolean onGround
+  +update(double delta) void
+  +move(double delta) void
+  +bounds() Bounds
+}
+
+class AnimatedSprite {
+  <<abstract>>
+  #int frameCount
+  #int frame
+  #int ticksPerFrame
+  #boolean animating
+  #advanceAnimation() void
+  +getFrame() int
+  +setAnimating(boolean v) void
+}
+
+class Player {
+  +int WIDTH
+  +int HEIGHT
+  +int speed
+  +update(double delta) void
+  +jump() boolean
+  +hit() void
+  +isFlashing() boolean
+  +flashAlpha() int
+}
+
+class Enemy {
+  +int SIZE
+  +int speed
+  +int baseSpeed
+  +int tint
+  -Behaviour behaviour
+  +update(double delta) void
+  +aimAt(int tx, int ty) void
+  +ageMs(long now) long
+  +reset() void
+}
+
+Sprite <|-- AnimatedSprite : 继承
+AnimatedSprite <|-- Player : 继承
+AnimatedSprite <|-- Enemy : 继承
+Enemy "0..*" --> "0..1" Sprite : 追击目标（target）

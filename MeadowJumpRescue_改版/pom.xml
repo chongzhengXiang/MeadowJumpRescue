@@ -1,0 +1,181 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ============================================================
+  pom.xml —— Maven 工程配置文件
+  ============================================================
+  Maven 是 Java 的“项目管家”，这个文件告诉它：
+  1. 项目叫什么（坐标）；
+  2. 用哪个 Java 版本编译；
+  3. 依赖哪些第三方库（日志、测试）；
+  4. 有哪些构建插件（编译、测试、打包、运行）。
+
+  【常用命令】（在项目根目录执行）
+    mvn compile      编译
+    mvn test         编译并运行测试
+    mvn package      打包成 jar（target 目录下）
+    mvn exec:java    直接启动游戏窗口
+  ============================================================
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+    <!-- POM 模型的固定版本号，永远是 4.0.0，不是项目版本，不要改 -->
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- 下面三行合起来叫“坐标”，唯一标识这个项目，类似项目的身份证 -->
+    <!-- 组织/项目组名 -->
+    <groupId>mygame</groupId>
+    <!-- 项目名 -->
+    <artifactId>meadow-jump-rescue-v2</artifactId>
+    <!-- 项目版本号，打包后 jar 文件名会包含它：meadow-jump-starter-0.1.jar -->
+    <version>0.2</version>
+    <!-- 打包结果类型：jar 表示打成 Java 的 .jar 包 -->
+    <packaging>jar</packaging>
+
+    <!-- 项目显示名称和描述，给人看的 -->
+    <name>Meadow Jump Rescue - 改版 v1.2（复刻工程）</name>
+    <description>《Meadow Jump Rescue》改版需求说明书 v1.2 的实现：四模式、关卡制、像素风、四类障碍与固定帧序控制器。</description>
+
+    <!-- properties 里是“自定义变量”，后面可以用 ${变量名} 引用，改一处全局生效 -->
+    <properties>
+        <!-- 用 Java 17 编译。它同时决定能用哪些 JDK 新特性，以及字节码版本 -->
+        <maven.compiler.release>17</maven.compiler.release>
+        <!-- 源代码用 UTF-8 编码，保证中文注释和字符串不乱码 -->
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- 生成的报告也用 UTF-8 -->
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+        <!-- 三个依赖的版本号集中在这里管理 -->
+        <slf4j.version>2.0.13</slf4j.version>
+        <log4j.version>2.23.1</log4j.version>
+        <junit.version>5.11.4</junit.version>
+        <!-- 主类（程序的入口类）：mvn exec:java 时就启动这个类。必须写完整的“包名.类名” -->
+        <exec.mainClass>mygame.GameWindow</exec.mainClass>
+    </properties>
+
+    <!-- dependencyManagement 只做“版本统一管理”，本身不会引入任何依赖 -->
+    <dependencyManagement>
+        <dependencies>
+            <!-- JUnit 5 的 BOM（物料清单）：把 JUnit 各个小模块的版本统一锁定为 ${junit.version}，
+                 这样下面声明 junit-jupiter 等依赖时就不需要再写 version -->
+            <dependency>
+                <groupId>org.junit</groupId>
+                <artifactId>junit-bom</artifactId>
+                <version>${junit.version}</version>
+                <!-- 导入的是 pom 类型的清单 -->
+                <type>pom</type>
+                <!-- import 表示“把清单里的版本管理导入进来”，这是 BOM 的固定写法 -->
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <!-- dependencies 里才是真正要引入的第三方库 -->
+    <dependencies>
+        <!-- 日志“门面”：业务代码只依赖它（slf4j-api），不直接接触具体日志实现 -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+            <version>${slf4j.version}</version>
+        </dependency>
+
+        <!-- 日志的真正实现 Log4j2。scope=runtime 表示只在运行和测试时需要，
+             写在业务代码里引用 Log4j 的类会编译不过，从而“强制”业务代码面向接口编程 -->
+        <dependency>
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-core</artifactId>
+            <version>${log4j.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+        <!-- 适配器：把 SLF4J 的调用桥接到 Log4j2。
+             如果删掉这一条，程序能编译，但运行时日志会全部丢失 -->
+        <dependency>
+            <groupId>org.apache.logging.log4j</groupId>
+            <artifactId>log4j-slf4j2-impl</artifactId>
+            <version>${log4j.version}</version>
+            <scope>runtime</scope>
+        </dependency>
+
+        <!-- JLayer：纯 Java 的 MP3 解码库（约 110KB，LGPL）。
+             用途：主菜单「音乐」页播放 audio/music/ 下的 MP3 歌单；JDK 自带的 javax.sound 只认 WAV/AIFF/AU。
+             只在 mygame.audio 包里使用：解码成 PCM 后交给自研混音线程输出。 -->
+        <dependency>
+            <groupId>javazoom</groupId>
+            <artifactId>jlayer</artifactId>
+            <version>1.0.1</version>
+        </dependency>
+
+        <!-- 测试框架 JUnit 5（jupiter）。scope=test 表示只在编写和运行测试时可用，
+             不会被打进最终的产品 jar 包里。因为上面有 BOM，这里不用写版本号 -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- JUnit 5 的测试启动器，Maven 的测试插件运行测试时需要 -->
+        <dependency>
+            <groupId>org.junit.platform</groupId>
+            <artifactId>junit-platform-launcher</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <!-- build 里配置构建过程要用的插件 -->
+    <build>
+        <plugins>
+            <!-- 编译插件：把源码编译成 .class。这里把编译版本和编码真正落到编译过程 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+                <configuration>
+                    <release>${maven.compiler.release}</release>
+                    <encoding>${project.build.sourceEncoding}</encoding>
+                </configuration>
+            </plugin>
+
+            <!-- 测试插件：执行 mvn test 时运行 JUnit 测试。
+                 Surefire 3.x 原生支持 JUnit 5；
+                 useModulePath=false 让测试走传统类路径，避免 Java 模块系统带来的访问限制 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.5.2</version>
+                <configuration>
+                    <useModulePath>false</useModulePath>
+                </configuration>
+            </plugin>
+
+            <!-- 打包插件：执行 mvn package 时把项目打成 jar。
+                 它会把 Main-Class 写进清单文件，使 jar 可以用 java -jar 直接运行；
+                 addDefaultImplementationEntries=true 会自动写入 Implementation-Version（版本号 0.1），
+                 这正是 GameWindow.version() 读取版本信息的来源 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.4.2</version>
+                <configuration>
+                    <archive>
+                        <manifest>
+                            <mainClass>${exec.mainClass}</mainClass>
+                            <addDefaultImplementationEntries>true</addDefaultImplementationEntries>
+                        </manifest>
+                        <manifestEntries>
+                            <Implementation-Title>${project.name}</Implementation-Title>
+                        </manifestEntries>
+                    </archive>
+                </configuration>
+            </plugin>
+
+            <!-- 运行插件：让 mvn exec:java 直接启动游戏窗口，开发时最常用 -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <version>3.5.0</version>
+                <configuration>
+                    <mainClass>${exec.mainClass}</mainClass>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

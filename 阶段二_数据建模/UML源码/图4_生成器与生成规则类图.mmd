@@ -1,0 +1,54 @@
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#EAF1FB','primaryTextColor':'#1F2937','primaryBorderColor':'#2F5597','lineColor':'#44546A','secondaryColor':'#FFF7E6','tertiaryColor':'#FFFFFF','fontSize':'14px'}}}%%
+classDiagram
+direction TB
+
+class Runnable {
+  <<interface>>
+  +run() void
+}
+
+class EnemySpawner {
+  -BlockingQueue~Enemy~ queue
+  -IntSupplier liveEnemyCount
+  -int maxEnemies
+  -int intervalMs
+  -boolean running
+  -int spawnedCount
+  +run() void
+  +makeEnemy() Enemy
+  +stop() void
+}
+
+class BonusCoinSpawner {
+  -BlockingQueue~Coin~ queue
+  -IntSupplier liveCoinCount
+  -int maxCoins
+  -int intervalMs
+  -boolean running
+  +run() void
+  +makeCoin() Coin
+  +stop() void
+}
+
+class PearlSpawnRule {
+  +int MARGIN
+  -Random random
+  +nextPearl() Coin
+}
+
+class GameConfig {
+  <<constants>>
+  +int WORLD_WIDTH
+  +int WORLD_HEIGHT
+  +int PATROL_EVERY
+  +List~Platform~ PLATFORMS
+}
+
+Runnable <|.. EnemySpawner : 实现·敌人线程
+Runnable <|.. BonusCoinSpawner : 实现·金币线程
+EnemySpawner ..> Enemy : 创建
+EnemySpawner ..> GameConfig : 读取上限与间隔
+BonusCoinSpawner ..> Coin : 创建
+BonusCoinSpawner ..> GameConfig : 读取平台与上限
+PearlSpawnRule ..> Coin : 创建
+PearlSpawnRule ..> GameConfig : 读取世界尺寸

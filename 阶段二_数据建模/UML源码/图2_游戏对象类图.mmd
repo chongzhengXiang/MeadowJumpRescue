@@ -1,0 +1,55 @@
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#EAF1FB','primaryTextColor':'#1F2937','primaryBorderColor':'#2F5597','lineColor':'#44546A','secondaryColor':'#FFF7E6','tertiaryColor':'#FFFFFF','fontSize':'14px'}}}%%
+classDiagram
+direction TB
+
+class Sprite {
+  <<abstract>>
+  +int x
+  +int y
+  +int width
+  +int height
+  +boolean alive
+  +update(double delta) void
+  +bounds() Bounds
+  +intersects(Sprite other) boolean
+}
+
+class Coin {
+  +int SIZE
+  +int id
+  -boolean highlighted
+  +update(double delta) void
+  +setHighlighted(boolean v) void
+}
+
+class Ball {
+  +int SIZE
+  +int tint
+  +update(double delta) void
+  +bounceInside(int w, int h) void
+  +bounceAwayFrom(Bounds other) void
+  +reset() void
+}
+
+class Particle {
+  +int SIZE
+  +int tint
+  +update(double delta) void
+  +lifeRatio() float
+}
+
+class Bounds {
+  <<record>>
+  +int x
+  +int y
+  +int width
+  +int height
+  +intersects(Bounds other) boolean
+  +contains(int px, int py) boolean
+}
+
+Sprite <|-- Coin : 继承
+Sprite <|-- Ball : 继承
+Sprite <|-- Particle : 继承
+Sprite ..> Bounds : bounds() 创建
+Ball ..> Bounds : bounceAwayFrom 计算

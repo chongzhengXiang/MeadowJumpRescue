@@ -1,0 +1,68 @@
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#EAF1FB','primaryTextColor':'#1F2937','primaryBorderColor':'#2F5597','lineColor':'#44546A','secondaryColor':'#FFF7E6','tertiaryColor':'#FFFFFF','fontSize':'14px'}}}%%
+classDiagram
+direction TB
+
+class GameState {
+  +int TARGET_SCORE
+  +int START_LIVES
+  -List~Sprite~ sprites
+  -int score
+  -int lives
+  -int timeLeft
+  -boolean roundOver
+  +add(Sprite s) void
+  +removeDead() void
+  +update(double delta) void
+  +collectPearl(Coin c) void
+  +addScore(int p) void
+  +loseLife() void
+  +tick(long elapsedMs) void
+  +isWon() boolean
+  +isGameOver() boolean
+  +finishRound(boolean won) boolean
+  +reset() void
+  +clampToWorld(Sprite s) void
+}
+
+class GameConfig {
+  <<constants>>
+  +int WORLD_WIDTH
+  +int WORLD_HEIGHT
+  +int ROUND_SECONDS
+  +int START_LIVES
+  +int TARGET_SCORE
+  +int PEARL_POINTS
+  +int GRAVITY
+  +int GROUND_TOP
+  +List~Platform~ PLATFORMS
+}
+
+class Platform {
+  <<record>>
+  +int x
+  +int y
+  +int width
+  +int height
+}
+
+class Coin {
+  +int SIZE
+  +int id
+  -boolean highlighted
+  +update(double delta) void
+}
+
+class Sprite {
+  <<abstract>>
+  +int x
+  +int y
+  +int width
+  +int height
+  +boolean alive
+  +update(double delta) void
+}
+
+GameState ..> Coin : collectPearl 收集
+GameState ..> GameConfig : 引用常量
+GameState "1" o-- "0..*" Sprite : 聚合·持有并更新
+GameConfig *-- "0..*" Platform : 组合·平台配置

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ============================================================
+  log4j2.xml —— 日志配置文件（SLF4J + Log4j2）
+  ============================================================
+  这份文件决定两件事：
+  1. 日志写到哪里？（Appenders：控制台 Console、滚动文件 RollingFile）
+  2. 哪个记录器、什么级别以上的日志才输出？（Loggers）
+
+  日志级别从低到高：TRACE < DEBUG < INFO < WARN < ERROR < FATAL
+  级别设得越低，输出的日志越多。例如设成 debug，则 debug 及以上都会输出。
+  ============================================================
+-->
+<!-- status="WARN" 只控制 Log4j2 自身启动时的内部日志级别，和游戏日志无关 -->
+<Configuration status="WARN">
+
+  <!-- Appenders：日志的“输出目标”（写到哪儿、长什么样） -->
+  <Appenders>
+    <!-- 目标一：控制台。target="SYSTEM_OUT" 表示输出到标准输出 -->
+    <Console name="Console" target="SYSTEM_OUT">
+      <!-- 输出格式：时间(时:分:秒) + 级别 + 记录器名(最长36字符) + 消息 + 换行 -->
+      <PatternLayout pattern="%d{HH:mm:ss} %-5level %logger{36} - %msg%n"/>
+    </Console>
+
+    <!-- 目标二：滚动文件。日志写到项目根目录下的 logs/game.log -->
+    <!-- filePattern 是归档文件的命名规则：按天分文件，同一天内溢出的文件用 %i 编号，压缩为 .gz -->
+    <!-- 注意：logs 目录必须事先存在，这也是工程里放 logs/.gitkeep 的原因 -->
+    <RollingFile name="File" fileName="logs/game.log"
+                 filePattern="logs/game-%d{yyyy-MM-dd}-%i.log.gz">
+      <!-- 文件里每行日志的格式：完整日期时间 + 级别 + 线程名 + 记录器名 + 消息 -->
+      <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss} %-5level [%thread] %logger{36} - %msg%n"/>
+      <Policies>
+        <!-- 单个文件超过 5 MB 就滚动归档一个新文件 -->
+        <SizeBasedTriggeringPolicy size="5 MB"/>
+        <!-- 每天滚动一次，modulate="true" 表示按整点对齐 -->
+        <TimeBasedTriggeringPolicy interval="1" modulate="true"/>
+      </Policies>
+      <!-- 最多保留 7 个归档文件，超出后自动删除最旧的 -->
+      <DefaultRolloverStrategy max="7"/>
+    </RollingFile>
+  </Appenders>
+
+  <!-- Loggers：日志的“路由规则”（谁写的日志、什么级别、送到哪个目标） -->
+  <Loggers>
+    <!-- name="mygame" 与 GameLogger.NAME 完全对应，
+         再加上 "mygame.类名" 的记录器也会被它匹配到（按名字前缀匹配）。
+         level="debug" 表示 debug 及以上级别的日志都输出。
+         additivity="false" 表示日志不再向上传给 Root，避免在控制台重复打印两遍 -->
+    <Logger name="mygame" level="debug" additivity="false">
+      <AppenderRef ref="Console"/>
+      <AppenderRef ref="File"/>
+    </Logger>
+
+    <!-- Root 是“根记录器”，兜底所有其他库（Swing、Maven 等）的日志。
+         级别设为 warn，只输出警告和错误，避免第三方库刷屏 -->
+    <Root level="warn">
+      <AppenderRef ref="Console"/>
+    </Root>
+  </Loggers>
+</Configuration>

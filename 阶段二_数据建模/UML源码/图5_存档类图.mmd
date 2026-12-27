@@ -1,0 +1,23 @@
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#EAF1FB','primaryTextColor':'#1F2937','primaryBorderColor':'#2F5597','lineColor':'#44546A','secondaryColor':'#FFF7E6','tertiaryColor':'#FFFFFF','fontSize':'14px'}}}%%
+classDiagram
+direction TB
+
+class HighScoreStore {
+  +String DEFAULT_FILE
+  +String MAGIC
+  -Path file
+  -Consumer~String~ notifier
+  +setNotifier(Consumer~String~ n) void
+  +parse(String text) int
+  +load() int
+  +loadOrFresh() int
+  +saveQuietly(int score) void
+  -quarantine() void
+}
+
+class InvalidSaveFileException {
+  +InvalidSaveFileException(String message)
+  +InvalidSaveFileException(String message, Throwable cause)
+}
+
+HighScoreStore ..> InvalidSaveFileException : 解析失败抛出

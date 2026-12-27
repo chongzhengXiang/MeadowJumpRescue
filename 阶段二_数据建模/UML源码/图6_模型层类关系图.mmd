@@ -1,0 +1,33 @@
+%%{init: {'theme':'base','themeVariables':{'primaryColor':'#EAF1FB','primaryTextColor':'#1F2937','primaryBorderColor':'#2F5597','lineColor':'#44546A','secondaryColor':'#FFF7E6','tertiaryColor':'#FFFFFF','fontSize':'14px'}}}%%
+classDiagram
+direction TB
+
+class GameConfig
+class Platform
+class Bounds
+class Sprite
+class AnimatedSprite
+class Player
+class Enemy
+class Behaviour
+class Coin
+class Ball
+class Particle
+class GameState
+
+Sprite <|-- AnimatedSprite : 继承
+AnimatedSprite <|-- Player : 继承
+AnimatedSprite <|-- Enemy : 继承
+Sprite <|-- Coin : 继承
+Sprite <|-- Ball : 继承
+Sprite <|-- Particle : 继承
+GameConfig *-- "0..*" Platform : 组合·嵌套数据
+Enemy *-- Behaviour : 组合·行为枚举
+GameState "1" o-- "0..*" Sprite : 聚合·持有精灵
+Enemy "0..*" --> "0..1" Sprite : 关联·追击目标
+GameState ..> Coin : 依赖·收集
+GameState ..> GameConfig : 依赖·常量
+Sprite ..> Bounds : 依赖·碰撞盒
+Ball ..> Bounds : 依赖·反弹计算
+Player ..> GameConfig : 依赖·常量
+Enemy ..> GameConfig : 依赖·常量
