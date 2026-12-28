@@ -49,9 +49,6 @@ public final class GameRenderer {
     /** 场景背景色（夜空）。 */
     public static final int BACKGROUND = 0x12233B;
 
-    /** 幽灵残影的不透明度（0..1）：半透明但清晰可辨，与真身区分。 */
-    public static final float GHOST_ALPHA = 0.38f;
-
     // ===================== 障碍点阵 =====================
     private static final String[] BAT_A = {
             ".WW..........WW.",
@@ -187,12 +184,6 @@ public final class GameRenderer {
         FrameSnapshot.PlayerView pv = snap.player();
         Skin skin = Skins.current();
         long tick = snap.frameIndex();
-        // 幽灵回放：上一局最佳记录的半透明残影，画在真身之前（会被真身盖住）
-        FrameSnapshot.GhostView ghost = snap.ghost();
-        if (ghost != null) {
-            PlayerArt.draw(g, ghost.x(), ghost.y(), mygame.model.Player.Pose.values()[ghost.pose()],
-                    ghost.facingLeft(), GHOST_ALPHA, skin, tick);
-        }
         SkinFx.drawBehind(g, snap, skin);
         float alpha = 1.0f;
         if (pv.invincible() && !pv.flashOn()) {
@@ -349,16 +340,6 @@ public final class GameRenderer {
                 ? "第 " + snap.stageNumber() + " 关 · " + snap.stageName()
                 : mode.displayName() + " · " + Scenes.forSnapshot(snap).name();
         g.drawString(modeTitle, 14, 24);
-
-        // 幽灵回放提示：紧跟模式名，告诉玩家场上的半透明残影是"上一局最佳记录"
-        if (snap.ghost() != null) {
-            FontMetrics tfm = g.getFontMetrics();
-            g.setFont(FONT_SMALL);
-            g.setColor(new Color(0x8FD0FF));
-            g.drawString("幽灵同屏", 14 + tfm.stringWidth(modeTitle) + 10, 22);
-            g.setFont(FONT_HUD);
-            g.setColor(Color.WHITE);
-        }
 
         // 中部：当前金币数
         String coinText = "金币 " + snap.coinsCollected();

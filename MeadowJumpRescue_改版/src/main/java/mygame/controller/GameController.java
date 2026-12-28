@@ -16,8 +16,6 @@ import mygame.model.GameConfig;
 import mygame.model.GameMode;
 import mygame.model.GameState;
 import mygame.model.GameState.Outcome;
-import mygame.model.GhostRecorder;
-import mygame.model.GhostTrace;
 import mygame.model.LevelCatalog;
 import mygame.model.Particle;
 import mygame.model.Platforms;
@@ -67,12 +65,6 @@ public class GameController {
     private int hitstopFrames;
     /** 震屏剩余帧数：>0 时随快照发布，视图层据此偏移场景（不影响 HUD 与判定）。 */
     private int shakeFrames;
-    /** 幽灵轨迹：非空时每帧在快照里发布对应帧的位置，供视图层画半透明的「过去的自己」。 */
-    private GhostTrace ghost;
-    /** 本局录制：每帧记录玩家位置，结束时冻结成轨迹用于下次回放。 */
-    private final GhostRecorder ghostRecorder = new GhostRecorder();
-    /** 已录制的最后一帧帧号：顿帧 / 结算后重发同一帧快照时不重复记录。 */
-    private long lastRecordedFrame = -1;
     /** 落地音效的最小下落速度：轻贴地面（如下潜 1px、复活落回）不响，正常下落才响。 */
     private static final double LAND_SOUND_MIN_FALL_SPEED = 4.0;
 
@@ -617,14 +609,6 @@ public class GameController {
                 player.isFacingLeft(), player.onGround, player.isInvincible(), player.isStunned(),
                 player.flashOn(frameIndex));
         StageSpec st = state.stage();
-        // 幽灵回放：按当前帧号取上一局最佳记录的采样（没有记录或幽灵已跑完时为 null）
-        FrameSnapshot.GhostView ghostView = null;
-        if (ghost != null) {
-            GhostTrace.Sample gs = ghost.at(frameIndex);
-            if (gs != null) {
-                ghostView = new FrameSnapshot.GhostView(gs.x(), gs.y(), gs.pose(), gs.facingLeft());
-            }
-        }
         snapshot = new FrameSnapshot(
                 mode,
                 st == null ? 0 : st.number(),
@@ -648,13 +632,7 @@ public class GameController {
                 jumpPoked,
                 landPoked,
                 sceneSeed,
-                shakeFrames,
-                ghostView);
-        // 录制本帧玩家位置：只在帧号真正前进时记一条，顿帧 / 结算重发不会插入重复帧
-        if (frameIndex != lastRecordedFrame) {
-            lastRecordedFrame = frameIndex;
-            ghostRecorder.record(player.x, player.y, player.pose().ordinal(), player.isFacingLeft());
-        }
+                shakeFrames);
     }
 
     // ===================== 只读访问 / 测试入口 =====================
@@ -681,21 +659,6 @@ public class GameController {
 
     public FrameSnapshot snapshot() {
         return snapshot;
-    }
-
-    /**
-     * 设置本局要回放的幽灵轨迹（上一局最佳记录）；传 null 或空轨迹表示不回放。
-     * 可在开局前调用，运行中调用也会从下一帧起生效（按帧号对齐）。
-     */
-    public void setGhost(GhostTrace trace) {
-        this.ghost = trace == null || trace.isEmpty() ? null : trace;
-        // 立即重发一次当前帧快照：开局前调用时，界面拿到的首帧快照就带着幽灵
-        publish();
-    }
-
-    /** 本局录制到的位置轨迹（结算时若刷新纪录则交给界面层落盘）。 */
-    public GhostTrace ghostTrace() {
-        return ghostRecorder.toTrace();
     }
 
     public List<GameConfig.Platform> platforms() {

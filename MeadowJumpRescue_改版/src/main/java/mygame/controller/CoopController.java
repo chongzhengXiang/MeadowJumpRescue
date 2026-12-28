@@ -9,8 +9,6 @@ import mygame.model.CoopElement;
 import mygame.model.CoopLevel;
 import mygame.model.GameConfig;
 import mygame.model.GameState;
-import mygame.model.GhostRecorder;
-import mygame.model.GhostTrace;
 import mygame.model.Platforms;
 import mygame.model.Player;
 import mygame.model.Sprite;
@@ -64,13 +62,6 @@ public class CoopController {
     private volatile CoopSnapshot snapshot;
     /** 震屏剩余帧数：>0 时随快照发布，视图层据此偏移场景（不影响判定）。 */
     private int shakeFrames;
-    /** 两名玩家各自的幽灵轨迹（本关最佳记录）：可为 null。 */
-    private GhostTrace ghost0;
-    private GhostTrace ghost1;
-    /** 两名玩家各自的录制器：每帧记录位置，过关刷新纪录时冻结为轨迹。 */
-    private final GhostRecorder[] ghostRecorders = {new GhostRecorder(), new GhostRecorder()};
-    /** 已录制的最后一帧帧号：同一帧重发快照时不重复记录。 */
-    private long lastRecordedFrame = -1;
     private volatile boolean running = false;
     private volatile Thread loopThread;
 
@@ -480,46 +471,7 @@ public class CoopController {
                 atDoor[0],
                 atDoor[1],
                 outcome,
-                shakeFrames,
-                ghostView(0),
-                ghostView(1));
-        // 录制本帧两名玩家的位置：只在帧号真正前进时记一条，同一帧重发不插入重复帧
-        if (frameIndex != lastRecordedFrame) {
-            lastRecordedFrame = frameIndex;
-            for (int i = 0; i < PLAYER_COUNT; i++) {
-                Player p = players[i];
-                ghostRecorders[i].record(p.x, p.y, p.pose().ordinal(), p.isFacingLeft());
-            }
-        }
-    }
-
-    /** 取第 {@code index} 名玩家的幽灵在当帧的绘制状态；无记录或幽灵已跑完时为 null。 */
-    private CoopSnapshot.GhostView ghostView(int index) {
-        GhostTrace trace = index == 0 ? ghost0 : ghost1;
-        if (trace == null) {
-            return null;
-        }
-        GhostTrace.Sample s = trace.at(frameIndex);
-        return s == null ? null : new CoopSnapshot.GhostView(s.x(), s.y(), s.pose(), s.facingLeft());
-    }
-
-    /**
-     * 设置本关要回放的两条幽灵轨迹（本关最佳记录）；任一条可为 null / 空。
-     * 在开局前调用即可，按帧号与当前对局对齐。
-     */
-    public void setGhosts(GhostTrace p1Trace, GhostTrace p2Trace) {
-        this.ghost0 = p1Trace == null || p1Trace.isEmpty() ? null : p1Trace;
-        this.ghost1 = p2Trace == null || p2Trace.isEmpty() ? null : p2Trace;
-        // 立即重发一次当前帧快照：开局前调用时，界面拿到的首帧快照就带着幽灵
-        publish();
-    }
-
-    /** 第 {@code index} 名玩家本局录制到的位置轨迹（过关刷新纪录时交给界面层落盘）。 */
-    public GhostTrace ghostTrace(int index) {
-        if (index < 0 || index >= PLAYER_COUNT) {
-            throw new IllegalArgumentException("coop player index out of range: " + index);
-        }
-        return ghostRecorders[index].toTrace();
+                shakeFrames);
     }
 
     // ===================== 只读访问 / 测试入口 =====================

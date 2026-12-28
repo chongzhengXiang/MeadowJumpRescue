@@ -30,9 +30,6 @@ public final class CoopRenderer {
     /** 水 / 清泉池：描边 / 深底 / 池体 / 亮面 / 奶白高光。 */
     private static final int[] WATER_POOL = {0x06223E, 0x0F5AA0, 0x2AA0F5, 0x86D8FF, 0xEAF8FF};
 
-    /** 幽灵残影的不透明度（0..1）。 */
-    private static final float GHOST_ALPHA = 0.34f;
-
     private static final int FIRE_CRY_DARK = 0x8A1A10;
     private static final int FIRE_CRY = 0xFF4A32;
     private static final int FIRE_CRY_HI = 0xFFB0A0;
@@ -430,14 +427,6 @@ public final class CoopRenderer {
     // ===================== 角色 =====================
 
     private static void drawPlayers(Graphics2D g, CoopSnapshot snap, long frame) {
-        // 幽灵回放：本关最佳记录里两名玩家的半透明残影，先画（会被真身盖住）
-        for (int i = 0; i < 2; i++) {
-            CoopSnapshot.GhostView ghost = snap.ghost(i);
-            if (ghost != null) {
-                PlayerArt.draw(g, ghost.x(), ghost.y(), Player.Pose.values()[ghost.pose()],
-                        ghost.facingLeft(), GHOST_ALPHA, CoopCharacters.of(i), frame);
-            }
-        }
         for (int i = 0; i < 2; i++) {
             CoopSnapshot.PlayerView pv = snap.player(i);
             Skin skin = CoopCharacters.of(i);
@@ -509,16 +498,6 @@ public final class CoopRenderer {
         g.setColor(Color.WHITE);
         String coopTitle = "双人闯关 · 第 " + level.number() + " 关 · " + level.name();
         g.drawString(coopTitle, 14, 24);
-        // 幽灵回放提示：本关有最佳记录时提示玩家场上的半透明残影是"上一局的你们"
-        if (snap.ghost1() != null || snap.ghost2() != null) {
-            FontMetrics tfm = g.getFontMetrics();
-            g.setFont(FONT_SMALL);
-            g.setColor(new Color(0x8FD0FF));
-            g.drawString("幽灵同屏", 14 + tfm.stringWidth(coopTitle) + 10, 22);
-            g.setFont(FONT_HUD);
-            g.setColor(Color.WHITE);
-        }
-
         // 左上第二行：两名角色的键位（分色）
         g.setFont(FONT_SMALL);
         String p1Keys = "炎：A/D 移动  W 跳  S 下穿";

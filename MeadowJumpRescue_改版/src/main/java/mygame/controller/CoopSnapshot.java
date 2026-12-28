@@ -33,11 +33,7 @@ public record CoopSnapshot(
         boolean p2AtDoor,
         GameState.Outcome outcome,
         /** 震屏剩余帧数（只读提示）：0 = 不震屏；视图层按剩余帧数衰减振幅偏移场景。 */
-        int shakeFrames,
-        /** 炎（P1）的幽灵：本关最佳记录里炎在当帧的位置；null 表示无记录或已跑完。 */
-        GhostView ghost1,
-        /** 霜（P2）的幽灵：本关最佳记录里霜在当帧的位置；null 表示无记录或已跑完。 */
-        GhostView ghost2) {
+        int shakeFrames) {
 
     /** 单名玩家的绘制状态（元素由下标决定：p1 = 炎，p2 = 霜）。 */
     public record PlayerView(int x, int y, int width, int height, int pose,
@@ -48,15 +44,6 @@ public record CoopSnapshot(
 
     /** 场上尚未被拾取的晶石（元素 0 = 火 / 红晶石，1 = 水 / 蓝晶石）。 */
     public record CrystalView(int x, int y, int element) {
-    }
-
-    /** 幽灵（本关最佳记录）的绘制状态：只有位置 / 姿态 / 朝向，不参与任何判定。 */
-    public record GhostView(int x, int y, int pose, boolean facingLeft) {
-    }
-
-    /** 按玩家下标取幽灵视图（0 = 炎，1 = 霜）；可为 null。 */
-    public GhostView ghost(int index) {
-        return index == 0 ? ghost1 : ghost2;
     }
 
     /** 按玩家下标取玩家视图（0 = 炎，1 = 霜）。 */

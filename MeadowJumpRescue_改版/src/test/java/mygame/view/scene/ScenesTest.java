@@ -198,6 +198,6 @@ class ScenesTest {
         return new FrameSnapshot(
                 mode, stageNumber, "", null, 0, 10L,
                 pv, List.copyOf(coins), List.of(), List.of(), List.of(),
-                0, 0, 0, 0, 10_000.0, 0.0, false, null, false, false, sceneSeed, 0, null);
+                0, 0, 0, 0, 10_000.0, 0.0, false, null, false, false, sceneSeed, 0);
     }
 }

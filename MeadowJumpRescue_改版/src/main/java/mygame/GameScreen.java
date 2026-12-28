@@ -42,8 +42,6 @@ import mygame.model.ExploreProgress;
 import mygame.model.ExploreProgressStore;
 import mygame.model.GameMode;
 import mygame.model.GameState;
-import mygame.model.GhostTrace;
-import mygame.model.GhostVault;
 import mygame.model.LevelCatalog;
 import mygame.model.LevelProgress;
 import mygame.model.LevelProgressStore;
@@ -119,8 +117,6 @@ public final class GameScreen extends JPanel {
     /** 金币钱包与账本存档（coins.txt）。 */
     private final Wallet wallet;
     private final WalletStore walletStore;
-    /** 幽灵回放轨迹归档（ghost-*.txt）：每个模式 / 每关各自一份最佳记录。 */
-    private final GhostVault ghosts = new GhostVault(GamePaths.home());
     /** 皮肤拥有记录（skin-owned.txt）。 */
     private final SkinVault skinVault;
     /** 音乐播放器设置存档（audio-settings.txt）。 */
@@ -246,7 +242,6 @@ public final class GameScreen extends JPanel {
         progressStore = new LevelProgressStore(GamePaths.of("progress-levels.txt"));
         progressStore.setNotifier(msg -> notice = msg);
         records = new ModeRecords(GamePaths.home());
-        ghosts.setNotifier(msg -> notice = msg);
         campaign = new Campaign(progressStore);
 
         // 双人闯关进度（coop-progress.txt）：坏档隔离并提示，从空进度开始
@@ -438,15 +433,9 @@ public final class GameScreen extends JPanel {
             if (snap.outcome() == GameState.Outcome.CLEARED) {
                 double timeSec = LevelProgress.round1(snap.elapsedMs() / 1000.0);
                 int stars = LevelProgress.computeStars(spec, snap.coinsCollected(), snap.remainingMs());
-                double prevBestTime = campaign.progress().bestTimeOf(snap.stageNumber());
-                boolean newBestTime = prevBestTime <= 0 || timeSec < prevBestTime;
                 boolean saved = campaign.onCleared(snap.stageNumber(), stars, snap.coinsCollected(), timeSec);
                 if (!saved) {
                     notice = "进度保存失败，已保留旧档";
-                }
-                // 幽灵回放：刷新本关最佳用时才替换幽灵（首次通关同样算）
-                if (newBestTime && finished != null) {
-                    ghosts.save("level-" + snap.stageNumber(), finished.ghostTrace());
                 }
                 clearStageNo = snap.stageNumber();
                 clearStars = stars;
@@ -469,40 +458,22 @@ public final class GameScreen extends JPanel {
             case TIMED -> {
                 resultTitle = "时间到！";
                 resultNewRecord = records.submit(GameMode.TIMED, resultCoins);
-                saveGhostIfRecord(GameMode.TIMED, resultNewRecord, finished);
                 AudioEngine.play(SoundId.CLEAR);
             }
             case SURVIVAL -> {
                 resultTitle = "爱心用完啦";
                 resultSurviveSec = Math.floor(Math.max(0, snap.elapsedMs()) / 1000.0);
                 resultNewRecord = records.submit(GameMode.SURVIVAL, (int) resultSurviveSec);
-                saveGhostIfRecord(GameMode.SURVIVAL, resultNewRecord, finished);
                 AudioEngine.play(SoundId.FAIL);
             }
             case ENDLESS -> {
                 resultTitle = "结算完成";
                 resultNewRecord = records.submit(GameMode.ENDLESS, resultCoins);
-                saveGhostIfRecord(GameMode.ENDLESS, resultNewRecord, finished);
                 AudioEngine.play(SoundId.CLEAR);
             }
             default -> resultTitle = "结束";
         }
         phase = Phase.RESULT;
-    }
-
-    /** 幽灵存档键：非关卡模式用模式名小写（timed / survival / endless），关卡模式用 level-<关号>。 */
-    private static String ghostKey(GameMode mode, StageSpec stage) {
-        if (mode.isLevelMode() && stage != null) {
-            return "level-" + stage.number();
-        }
-        return mode.name().toLowerCase(java.util.Locale.ROOT);
-    }
-
-    /** 刷新纪录时把本局轨迹存为该模式的幽灵（未刷新则保留旧幽灵）。 */
-    private void saveGhostIfRecord(GameMode mode, boolean newRecord, GameController finished) {
-        if (newRecord && finished != null) {
-            ghosts.save(ghostKey(mode, null), finished.ghostTrace());
-        }
     }
 
     // ===================== 流程控制 =====================
@@ -541,9 +512,6 @@ public final class GameScreen extends JPanel {
         notice = "";
         controller = new GameController(mode, stage);
         controller.input().clear();
-        // 幽灵回放：读该模式 / 该关的上一局最佳轨迹（没有记录时为空轨迹，不画残影）
-        GhostTrace ghost = ghosts.load(ghostKey(mode, stage));
-        controller.setGhost(ghost);
         lastSnap = controller.snapshot();
         lastEventSnap = null;
         warnSecond = -1;
@@ -707,10 +675,6 @@ public final class GameScreen extends JPanel {
         coop = new CoopController(level);
         coop.input(0).clear();
         coop.input(1).clear();
-        // 幽灵回放：读本关最佳记录里炎 / 霜各自的轨迹（没有记录时为空轨迹）
-        GhostTrace p1Ghost = ghosts.load("coop-" + n + "-0");
-        GhostTrace p2Ghost = ghosts.load("coop-" + n + "-1");
-        coop.setGhosts(p1Ghost, p2Ghost);
         coopSnap = coop.snapshot();
         coopPrevSnap = null;
         coopP1JumpHeld = false;
@@ -779,11 +743,6 @@ public final class GameScreen extends JPanel {
             boolean changed = coopProgress.recordClear(coopLevelNo, stars, coopTimeSec, coopCrystals);
             if (changed && !coopProgressStore.save(coopProgress)) {
                 notice = "双人闯关进度保存失败，旧存档已保留";
-            }
-            // 幽灵回放：刷新本关最佳成绩时替换两条幽灵（炎 / 霜各一条）
-            if (changed && finished != null) {
-                ghosts.save("coop-" + coopLevelNo + "-0", finished.ghostTrace(0));
-                ghosts.save("coop-" + coopLevelNo + "-1", finished.ghostTrace(1));
             }
             coopStars = stars;
             coopNewBest = changed;

@@ -43,18 +43,12 @@ public record FrameSnapshot(
          * 震屏剩余帧数（只读提示，不参与任何玩法判定）：0 = 不震屏；
          * 视图层按剩余帧数线性衰减振幅并偏移场景绘制，HUD 不随之偏移。
          */
-        int shakeFrames,
-        /** 幽灵回放：上一局最佳记录在当帧的位置；null 表示当前帧没有幽灵（无历史记录或幽灵已跑完）。 */
-        GhostView ghost) {
+        int shakeFrames) {
 
     /** 玩家绘制状态。 */
     public record PlayerView(int x, int y, int width, int height, int pose,
                              boolean facingLeft, boolean onGround,
                              boolean invincible, boolean stunned, boolean flashOn) {
-    }
-
-    /** 幽灵（上一局最佳记录）的绘制状态：只有位置 / 姿态 / 朝向，没有血量与无敌等玩法状态。 */
-    public record GhostView(int x, int y, int pose, boolean facingLeft) {
     }
 
     /** 场上的金币（未拾取）。 */
