@@ -94,6 +94,10 @@ public final class ExploreRenderer {
     private static final Color MAP_GATE = new Color(0xFF8A5C);
     /** C2：可破坏藤蔓墙的小地图标记色（与闸门橙、检查点亮绿都区分开的黄绿）。 */
     private static final Color MAP_WALL = new Color(0x9ACB55);
+    /** C3：压力板 / 限时藤门（关 / 开）的小地图标记色。 */
+    private static final Color MAP_PLATE = new Color(0xFFB347);
+    private static final Color MAP_TIMED_GATE = new Color(0xFF5C7A);
+    private static final Color MAP_TIMED_GATE_OPEN = new Color(0xFFD24A);
 
     /** Tab 全屏地图：面板与内部地图区的位置尺寸（包可见，供视图测试定位像素）。 */
     static final int FULL_PANEL_X = 56;
@@ -159,6 +163,22 @@ public final class ExploreRenderer {
     private static final Color WALL_LEAF = new Color(0xD2E96B);
     private static final Color WALL_CRACK = new Color(0x0C1408);
     private static final Color WALL_HOLE = new Color(0x0A121E);
+
+    /** C3 踩板限时藤门配色：赤暮荆棘主题的锈红棘藤 + 琥珀提示；压力板为石座 + 琥珀符文。 */
+    private static final Color THORN_GATE_DARK = new Color(0x2A1510);
+    private static final Color THORN_GATE_VINE = new Color(0x7A3B24);
+    private static final Color THORN_GATE_VINE_DARK = new Color(0x5E2C1C);
+    private static final Color THORN_GATE_HI = new Color(0xC96A3A);
+    private static final Color THORN_GATE_THORN = new Color(0xE8A45C);
+    private static final Color THORN_EMBER_OFF = new Color(0x4E2A1E);
+    private static final Color THORN_GLOW = new Color(0xFFB347);
+    private static final Color THORN_WARN = new Color(0xFF6B4A);
+    private static final Color PLATE_BASE = new Color(0x3A2B2A);
+    private static final Color PLATE_TOP = new Color(0x6E4A3A);
+    private static final Color PLATE_HI = new Color(0xA06A48);
+    private static final Color PLATE_IDLE_RUNE = new Color(0xC98A4A);
+    private static final Color PLATE_ACTIVE = new Color(0xFFB347);
+    private static final Color PLATE_ACTIVE_HI = new Color(0xFFE066);
 
     private ExploreRenderer() {
         throw new AssertionError("ExploreRenderer is a utility class");
@@ -233,6 +253,19 @@ public final class ExploreRenderer {
                 continue;
             }
             drawBreakWall(g, wv, frame);
+        }
+        // C3：压力板 + 踩板限时藤门（在藤墙之后绘制，被踩板与倒计时条在最上层）
+        for (ExploreSnapshot.PlateView plv : snap.plates()) {
+            if (plv.x() + plv.width() < viewLeft || plv.x() > viewRight) {
+                continue;
+            }
+            drawPlate(g, plv, frame);
+        }
+        for (ExploreSnapshot.TimedGateView tgv : snap.timedGates()) {
+            if (tgv.x() + tgv.width() < viewLeft || tgv.x() > viewRight) {
+                continue;
+            }
+            drawTimedGate(g, tgv, frame);
         }
         // 检查点旗子
         for (ExploreSnapshot.CheckpointView cp : snap.checkpoints()) {
@@ -615,6 +648,149 @@ public final class ExploreRenderer {
         }
     }
 
+    // ===================== 压力板 / 限时藤门（C3） =====================
+
+    /** 压力板：未踩为贴地石座 + 呼吸符文 + 头顶小箭标；踩住时下沉 2px、亮琥珀 + 柔光 + 3 颗上升火星。 */
+    private static void drawPlate(Graphics2D g, ExploreSnapshot.PlateView pv, long frame) {
+        int x = pv.x();
+        int y = pv.y();
+        int w = pv.width();
+        int h = pv.height();
+        if (pv.pressed()) {
+            // 柔光 + 下沉 2px 的亮板
+            g.setColor(new Color(255, 179, 71, 70));
+            g.fillRect(x + 4, y - 10, w - 8, 10);
+            g.setColor(PLATE_BASE);
+            g.fillRect(x, y + 4, w, h - 4);
+            g.setColor(PLATE_ACTIVE);
+            g.fillRect(x + 2, y + 4, w - 4, 3);
+            g.setColor(PLATE_ACTIVE_HI);
+            g.fillRect(x + 4, y + 4, w - 8, 1);
+            g.setColor(PLATE_HI);
+            g.fillRect(x + 2, y + 6, 2, 2);
+            g.fillRect(x + w - 4, y + 6, 2, 2);
+            // 3 颗上升火星（固定公式，不随机）
+            for (int k = 0; k < 3; k++) {
+                int rise = (int) ((frame + k * 7) % 18);
+                int fx = x + 14 + k * 16;
+                int fy = y - 2 - rise;
+                g.setColor(k == 1 ? PLATE_ACTIVE_HI : PLATE_ACTIVE);
+                g.fillRect(fx, fy, 2, 2);
+            }
+            return;
+        }
+        // 未踩：石座 + 顶面高光 + 铆钉 + 呼吸符文
+        g.setColor(PLATE_BASE);
+        g.fillRect(x, y + 2, w, h - 2);
+        g.setColor(PLATE_TOP);
+        g.fillRect(x + 1, y + 2, w - 2, 3);
+        g.setColor(PLATE_HI);
+        g.fillRect(x + 1, y + 2, w - 2, 1);
+        g.setColor(PLATE_BASE);
+        g.fillRect(x + 2, y + 6, 2, 2);
+        g.fillRect(x + w - 4, y + 6, 2, 2);
+        boolean pulse = ((frame / 12) % 2) == 0;
+        g.setColor(pulse ? PLATE_IDLE_RUNE : PLATE_HI);
+        g.fillRect(x + w / 2 - 10, y + 4, 20, 2);
+        // 待机提示：板正上方的小琥珀下指箭头，上下浮 1px
+        int bob = pulse ? 0 : 1;
+        g.setColor(PLATE_IDLE_RUNE);
+        g.fillRect(x + w / 2 - 2, y - 10 + bob, 4, 2);
+        g.fillRect(x + w / 2 - 1, y - 8 + bob, 2, 2);
+    }
+
+    /**
+     * C3 限时藤门：关闭时画锈红棘藤整门（藤格 + 藤梁 + 棘刺 + 中央暗红烬纹徽记）；
+     * 开启时只剩底部 10px 断桩 + 两侧余辉柱（高度随剩余时间缩短）+ 门顶 40×4 倒计时条
+     * （剩余 < 800ms 变 `#FF6B4A` 并闪亮顶边）。
+     */
+    private static void drawTimedGate(Graphics2D g, ExploreSnapshot.TimedGateView tgv, long frame) {
+        int x = tgv.x();
+        int y = tgv.y();
+        int w = tgv.width();
+        int h = tgv.height();
+        if (!tgv.open()) {
+            g.setColor(THORN_GATE_DARK);
+            g.fillRect(x, y, w, h);
+            for (int yy = 0; yy < h; yy += 8) {
+                for (int xx = 0; xx < w; xx += 8) {
+                    boolean alt = ((xx / 8 + yy / 8) % 2) == 0;
+                    g.setColor(alt ? THORN_GATE_VINE : THORN_GATE_VINE_DARK);
+                    g.fillRect(x + xx, y + yy, Math.min(7, w - xx), Math.min(6, h - yy));
+                }
+            }
+            // 藤梁
+            for (int yy = 24; yy < h - 8; yy += 48) {
+                g.setColor(THORN_GATE_HI);
+                g.fillRect(x, y + yy, w, 4);
+                g.setColor(THORN_GATE_DARK);
+                g.fillRect(x, y + yy + 4, w, 2);
+            }
+            // 顶 / 两侧棘刺（摆动 2px）
+            for (int xx = 2; xx < w; xx += 8) {
+                g.setColor(THORN_GATE_THORN);
+                g.fillRect(x + xx, y - 4, 4, 6);
+            }
+            int sway = ((int) (frame / 16)) % 2;
+            for (int yy = 20; yy < h - 8; yy += 24) {
+                g.setColor(THORN_GATE_THORN);
+                g.fillRect(x - 4 + sway * 2, y + yy, 4, 4);
+                g.fillRect(x + w - sway * 2, y + yy + 10, 4, 4);
+            }
+            // 中央 16×18 烬纹徽记（关闭时微闪休眠）
+            int bx = x + w / 2 - 8;
+            int by = y + h / 2 - 12;
+            g.setColor(THORN_GATE_DARK);
+            g.fillRect(bx - 1, by - 1, 18, 20);
+            g.setColor(THORN_EMBER_OFF);
+            g.fillRect(bx, by, 16, 18);
+            boolean pulse = ((frame / 20) % 2) == 0;
+            g.setColor(pulse ? THORN_GATE_HI : THORN_GATE_VINE);
+            g.fillRect(bx + 6, by + 3, 4, 12);
+            g.fillRect(bx + 4, by + 5, 8, 8);
+            g.setColor(THORN_EMBER_OFF);
+            g.fillRect(bx + 7, by + 7, 2, 4);
+            g.setColor(THORN_GATE_HI);
+            g.fillRect(bx + 3, by + 15, 10, 2);
+            return;
+        }
+        // 开启：底部断桩
+        g.setColor(THORN_GATE_DARK);
+        g.fillRect(x, y + h - 12, 10, 12);
+        g.fillRect(x + w - 10, y + h - 12, 10, 12);
+        g.setColor(THORN_GATE_VINE);
+        g.fillRect(x, y + h - 12, 10, 3);
+        g.fillRect(x + w - 10, y + h - 12, 10, 3);
+        g.setColor(THORN_GATE_HI);
+        g.fillRect(x + 2, y + h - 9, 2, 8);
+        g.fillRect(x + w - 4, y + h - 9, 2, 8);
+        // 两侧余辉柱：高度按剩余比例缩短
+        double ratio = tgv.openMs() <= 0 ? 0.0 : Math.max(0.0, Math.min(1.0, tgv.remainMs() / tgv.openMs()));
+        boolean warn = tgv.remainMs() < 800.0;
+        Color glow = warn ? THORN_WARN : THORN_GLOW;
+        int colH = Math.max(8, (int) Math.round((h - 48) * ratio));
+        int colY = y + h - 12 - colH;
+        g.setColor(glow);
+        g.fillRect(x + 2, colY, 2, colH);
+        g.fillRect(x + w - 4, colY, 2, colH);
+        // 门顶 40×4 倒计时条
+        int barX = x + 4;
+        int barY = y - 16;
+        int barW = 40;
+        int barH = 4;
+        g.setColor(THORN_GATE_DARK);
+        g.fillRect(barX - 1, barY - 1, barW + 2, barH + 2);
+        g.setColor(THORN_EMBER_OFF);
+        g.fillRect(barX, barY, barW, barH);
+        int fill = Math.max(1, (int) Math.round(barW * ratio));
+        g.setColor(glow);
+        g.fillRect(barX, barY, fill, barH);
+        if (warn && ((frame / 8) % 2) == 0) {
+            g.setColor(THORN_GLOW);
+            g.fillRect(barX, barY, fill, 1);
+        }
+    }
+
     // ===================== 小地图 + 迷雾 =====================
 
     /**
@@ -831,6 +1007,25 @@ public final class ExploreRenderer {
             }
             drawWallMarker(g, mapX + (int) Math.round(cxw * sx), mapY + (int) Math.round(cyw * sy), big);
         }
+        // C3：压力板（已亮房间才画）
+        for (ExploreSnapshot.PlateView pv : snap.plates()) {
+            int cxw = pv.x() + pv.width() / 2;
+            int cyw = pv.y() + pv.height() / 2;
+            if (!revealedAt(fog, level, cxw)) {
+                continue;
+            }
+            drawPlateMarker(g, mapX + (int) Math.round(cxw * sx), mapY + (int) Math.round(cyw * sy), big);
+        }
+        // C3：限时藤门（关玫红 / 开金色；已亮房间才画）
+        for (ExploreSnapshot.TimedGateView gv : snap.timedGates()) {
+            int cxw = gv.x() + gv.width() / 2;
+            int cyw = gv.y() + gv.height() / 2;
+            if (!revealedAt(fog, level, cxw)) {
+                continue;
+            }
+            drawTimedGateMarker(g, mapX + (int) Math.round(cxw * sx), mapY + (int) Math.round(cyw * sy),
+                    big, gv.open());
+        }
     }
 
     /** 已激活检查点：旗杆 + 旗面（小地图 1×5 / 3×2；全屏 2×9 / 6×4）。 */
@@ -903,6 +1098,30 @@ public final class ExploreRenderer {
         } else {
             g.fillRect(wx - 1, wy - 1, 1, 3);
             g.fillRect(wx + 1, wy - 1, 1, 3);
+        }
+    }
+
+    /** 压力板：贴地扁条（小地图 3×2；全屏 5×3）。 */
+    private static void drawPlateMarker(Graphics2D g, int px, int py, boolean big) {
+        g.setColor(MAP_PLATE);
+        if (big) {
+            g.fillRect(px - 2, py - 1, 5, 3);
+        } else {
+            g.fillRect(px - 1, py - 1, 3, 2);
+        }
+    }
+
+    /** 限时藤门：双立柱 + 顶梁的门形；关玫红 / 开金色（小地图 4×5；全屏 6×8）。 */
+    private static void drawTimedGateMarker(Graphics2D g, int gx, int gy, boolean big, boolean open) {
+        g.setColor(open ? MAP_TIMED_GATE_OPEN : MAP_TIMED_GATE);
+        if (big) {
+            g.fillRect(gx - 3, gy - 4, 6, 2);
+            g.fillRect(gx - 3, gy - 4, 2, 8);
+            g.fillRect(gx + 1, gy - 4, 2, 8);
+        } else {
+            g.fillRect(gx - 2, gy - 3, 4, 1);
+            g.fillRect(gx - 2, gy - 3, 1, 5);
+            g.fillRect(gx + 1, gy - 3, 1, 5);
         }
     }
 
@@ -986,16 +1205,24 @@ public final class ExploreRenderer {
         g.setColor(new Color(0x3D6284));
         g.drawRect(FULL_MAP_X - 1, FULL_MAP_Y - 1, FULL_MAP_W + 2, FULL_MAP_H + 2);
 
-        // 图例
+        // 图例（按关卡动态：只列本关用得到的机制标记，避免 9 项超宽）
         g.setFont(FONT_SMALL);
         int lx = 84;
         lx = drawLegendItem(g, lx, 384, Color.WHITE, "玩家");
         lx = drawLegendItem(g, lx, 384, MAP_CHECKPOINT, "已激活检查点");
         lx = drawLegendItem(g, lx, 384, MAP_GOAL, "终点旗");
         lx = drawLegendItem(g, lx, 384, MAP_PEARL, "晶石");
-        lx = drawLegendItem(g, lx, 384, MAP_KEY, "钥匙");
-        lx = drawLegendItem(g, lx, 384, MAP_GATE, "藤蔓闸门");
-        lx = drawLegendItem(g, lx, 384, MAP_WALL, "可破坏藤蔓墙");
+        if (!snap.keys().isEmpty()) {
+            lx = drawLegendItem(g, lx, 384, MAP_KEY, "钥匙");
+            lx = drawLegendItem(g, lx, 384, MAP_GATE, "藤蔓闸门");
+        }
+        if (snap.wallsTotal() > 0) {
+            lx = drawLegendItem(g, lx, 384, MAP_WALL, "可破坏藤蔓墙");
+        }
+        if (!snap.timedGates().isEmpty()) {
+            lx = drawLegendItem(g, lx, 384, MAP_TIMED_GATE, "限时藤门");
+            lx = drawLegendItem(g, lx, 384, MAP_PLATE, "压力板");
+        }
         drawLegendRoomItem(g, lx, 384);
 
         // 统计与说明
@@ -1017,9 +1244,10 @@ public final class ExploreRenderer {
     }
 
     /**
-     * HUD 提示位（y=106）文案：钥匙 &gt; 闸门 &gt; 破墙 &gt; 命中墙 &gt; 撞墙，同位置互斥
-     * （近战前冲会把人顶到墙上，同一帧既命中又撞墙，所以命中优先级要高于撞墙，
-     * 否则「藤蔓墙松动了」永远被「藤蔓墙挡路」盖住）；没有提示时返回 ""。包可见供测试断言。
+     * HUD 提示位（y=106）文案：钥匙 &gt; 闸门 &gt; 破墙 &gt; 命中墙 &gt; 撞墙 &gt; 踩板开门 &gt; 棘门挡路，
+     * 同位置互斥（近战前冲会把人顶到墙上，同一帧既命中又撞墙，所以命中优先级要高于撞墙，
+     * 否则「藤蔓墙松动了」永远被「藤蔓墙挡路」盖住；踩板开门优先于棘门挡路，否则撞门后
+     * 回头踩板的 1 秒多里会一直显示「棘门紧闭」）；没有提示时返回 ""。包可见供测试断言。
      */
     static String hudHintText(ExploreSnapshot snap) {
         if (snap == null) {
@@ -1042,6 +1270,12 @@ public final class ExploreRenderer {
         if (snap.wallBlockedAtMs() >= 0 && elapsed - snap.wallBlockedAtMs() <= 1600.0) {
             return "藤蔓墙挡路 —— 按 J 攻击破开";
         }
+        if (snap.platePressedAtMs() >= 0 && elapsed - snap.platePressedAtMs() <= 1800.0) {
+            return "棘门已开启 —— 快通过";
+        }
+        if (snap.timedGateBlockedAtMs() >= 0 && elapsed - snap.timedGateBlockedAtMs() <= 1600.0) {
+            return "棘门紧闭 —— 踩上压力板开门";
+        }
         return "";
     }
 
@@ -1060,6 +1294,12 @@ public final class ExploreRenderer {
         if (snap.wallHitAtMs() >= 0 && elapsed - snap.wallHitAtMs() <= 1200.0
                 && snap.wallsBroken() < snap.wallsTotal()) {
             return new Color(0xBFE6FF);
+        }
+        if (snap.wallBlockedAtMs() >= 0 && elapsed - snap.wallBlockedAtMs() <= 1600.0) {
+            return new Color(0xFF9A6C);
+        }
+        if (snap.platePressedAtMs() >= 0 && elapsed - snap.platePressedAtMs() <= 1800.0) {
+            return new Color(0x8FD05F);
         }
         return new Color(0xFF9A6C);
     }
@@ -1101,6 +1341,15 @@ public final class ExploreRenderer {
         }
         if (snap.wallsTotal() > 0) {
             stat.append(" · 藤蔓墙 ").append(snap.wallsBroken()).append("/").append(snap.wallsTotal());
+        }
+        if (!snap.timedGates().isEmpty()) {
+            int open = 0;
+            for (ExploreSnapshot.TimedGateView gv : snap.timedGates()) {
+                if (gv.open()) {
+                    open++;
+                }
+            }
+            stat.append(" · 棘门 ").append(open).append("/").append(snap.timedGates().size()).append(" 开启");
         }
         stat.append(" · 金币 ").append(snap.coinsCollected()).append("/").append(snap.coinsTotal());
         return stat.toString();

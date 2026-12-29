@@ -16,6 +16,10 @@ import java.util.List;
  *
  * <p>C2 新机制：{@link #walls()} 是可破坏藤蔓墙——未破坏时同样横向阻挡玩家，任何武器命中
  * {@link BreakWall#hp()} 次后破开（不写存档、本局内保持破坏）。</p>
+ *
+ * <p>C3 新机制：{@link #plates()} 与 {@link #timedGates()} 是压力板与限时藤门（下标一一对应）——
+ * 未开启的棘门横向阻挡玩家；踩上对应压力板后棘门限时开启 {@link TimedGate#openMs()} 毫秒再自动关闭
+ * （瞬时状态、不写存档，重开复位）。</p>
  */
 public final class ExploreLevel {
 
@@ -56,6 +60,33 @@ public final class ExploreLevel {
             }
             if (hp < MIN_HP || hp > MAX_HP) {
                 throw new IllegalArgumentException("wall hp out of range " + MIN_HP + ".." + MAX_HP + ": " + hp);
+            }
+        }
+    }
+
+    /** 压力板（C3）：踩上后把下标对应的限时藤门打开；宽高必须为正。 */
+    public record PressurePlate(int x, int y, int width, int height) {
+        public PressurePlate {
+            if (width <= 0 || height <= 0) {
+                throw new IllegalArgumentException("plate size must be positive: " + width + "x" + height);
+            }
+        }
+    }
+
+    /** 限时藤门（C3）：未开启时横向阻挡玩家；踩对应压力板后开启 {@code openMs} 毫秒再自动关闭。 */
+    public record TimedGate(int x, int y, int width, int height, int openMs) {
+        /** 开启时长下限（毫秒）。 */
+        public static final int MIN_OPEN_MS = 1000;
+        /** 开启时长上限（毫秒）。 */
+        public static final int MAX_OPEN_MS = 8000;
+
+        public TimedGate {
+            if (width <= 0 || height <= 0) {
+                throw new IllegalArgumentException("timed gate size must be positive: " + width + "x" + height);
+            }
+            if (openMs < MIN_OPEN_MS || openMs > MAX_OPEN_MS) {
+                throw new IllegalArgumentException("timed gate openMs out of range "
+                        + MIN_OPEN_MS + ".." + MAX_OPEN_MS + ": " + openMs);
             }
         }
     }
@@ -122,6 +153,8 @@ public final class ExploreLevel {
     private final List<KeySpot> keys;
     private final List<KeyGate> gates;
     private final List<BreakWall> walls;
+    private final List<PressurePlate> plates;
+    private final List<TimedGate> timedGates;
     private final int goalX;
     private final int goalY;
     private final double parTimeSec;
@@ -212,6 +245,31 @@ public final class ExploreLevel {
                         int goalX, int goalY, double parTimeSec,
                         List<KeySpot> keys, List<KeyGate> gates,
                         List<Room> rooms, List<BreakWall> walls) {
+        this(id, name, worldWidth, themeIndex, spawnX, spawnY, platforms, checkpoints, sections,
+                coins, pearls, goalX, goalY, parTimeSec, keys, gates, rooms, walls,
+                List.of(), List.of());
+    }
+
+    /**
+     * 最全构造（C3 起）：在藤蔓墙之外再指定压力板与限时藤门（下标一一对应：板 i 开棘门 i）。
+     *
+     * @param rooms      房间块列表（整高、x / width 对齐 {@link ExploreFog#CELL}，排序后必须从 x=0
+     *                   首尾相接铺满 {@code [0, worldWidth)}；传空或覆盖不全直接抛异常）
+     * @param walls      可破坏藤蔓墙列表（可空；每面墙 hp 1~9、矩形在世界内）
+     * @param plates     压力板列表（可空；与 {@code timedGates} 数量必须相同，矩形在世界内）
+     * @param timedGates 限时藤门列表（可空；与 {@code plates} 数量必须相同，矩形在世界内）
+     */
+    public ExploreLevel(int id, String name, int worldWidth, int themeIndex,
+                        int spawnX, int spawnY,
+                        List<GameConfig.Platform> platforms,
+                        List<Checkpoint> checkpoints,
+                        List<Section> sections,
+                        List<CoinSpot> coins,
+                        List<CoinSpot> pearls,
+                        int goalX, int goalY, double parTimeSec,
+                        List<KeySpot> keys, List<KeyGate> gates,
+                        List<Room> rooms, List<BreakWall> walls,
+                        List<PressurePlate> plates, List<TimedGate> timedGates) {
         if (id < 1) {
             throw new IllegalArgumentException("explore level id must be >= 1: " + id);
         }
@@ -225,12 +283,17 @@ public final class ExploreLevel {
             throw new IllegalArgumentException("platforms must not be null");
         }
         if (checkpoints == null || sections == null || coins == null || pearls == null
-                || keys == null || gates == null || rooms == null || walls == null) {
+                || keys == null || gates == null || rooms == null || walls == null
+                || plates == null || timedGates == null) {
             throw new IllegalArgumentException("explore level lists must not be null");
         }
         if (keys.size() != gates.size()) {
             throw new IllegalArgumentException("keys and gates must be paired one-to-one: keys="
                     + keys.size() + " gates=" + gates.size());
+        }
+        if (plates.size() != timedGates.size()) {
+            throw new IllegalArgumentException("plates and timed gates must be paired one-to-one: plates="
+                    + plates.size() + " timedGates=" + timedGates.size());
         }
         if (rooms.isEmpty()) {
             throw new IllegalArgumentException("rooms must not be empty");
@@ -314,6 +377,18 @@ public final class ExploreLevel {
                 throw new IllegalArgumentException("wall out of world bounds: " + w);
             }
         }
+        for (PressurePlate pl : plates) {
+            if (pl.x() < 0 || pl.x() + pl.width() > worldWidth
+                    || pl.y() < 0 || pl.y() + pl.height() > GameConfig.WORLD_HEIGHT) {
+                throw new IllegalArgumentException("pressure plate out of world bounds: " + pl);
+            }
+        }
+        for (TimedGate tg : timedGates) {
+            if (tg.x() < 0 || tg.x() + tg.width() > worldWidth
+                    || tg.y() < 0 || tg.y() + tg.height() > GameConfig.WORLD_HEIGHT) {
+                throw new IllegalArgumentException("timed gate out of world bounds: " + tg);
+            }
+        }
         this.id = id;
         this.name = name;
         this.worldWidth = worldWidth;
@@ -328,6 +403,8 @@ public final class ExploreLevel {
         this.keys = List.copyOf(keys);
         this.gates = List.copyOf(gates);
         this.walls = List.copyOf(walls);
+        this.plates = List.copyOf(plates);
+        this.timedGates = List.copyOf(timedGates);
         this.goalX = goalX;
         this.goalY = goalY;
         this.parTimeSec = parTimeSec;
@@ -391,6 +468,16 @@ public final class ExploreLevel {
     /** 可破坏藤蔓墙（C2；未破坏时横向阻挡玩家，武器命中 hp 次破开）。 */
     public List<BreakWall> walls() {
         return walls;
+    }
+
+    /** 压力板（C3；下标 i 的板开启下标 i 的限时藤门）。 */
+    public List<PressurePlate> plates() {
+        return plates;
+    }
+
+    /** 限时藤门（C3；未开启时横向阻挡玩家，踩对应压力板后限时开启）。 */
+    public List<TimedGate> timedGates() {
+        return timedGates;
     }
 
     public int goalX() {

@@ -248,6 +248,8 @@ public final class GameScreen extends JPanel {
     /** C2：本局结算时的藤蔓墙破坏情况（第 1 关 wallsTotal=0，不显示破墙统计）。 */
     private int exploreWallsBroken;
     private int exploreWallsTotal;
+    /** C3：本关限时藤门座数（结算小字显示「棘门 n 座」；无棘门的关卡为 0 不显示）。 */
+    private int exploreTimedGateCount;
     /** Tab 全屏地图是否打开（打开期间控制器暂停）。 */
     private boolean exploreMapOpen;
     /** Tab 键是否按着（防自动重复连开连关）。 */
@@ -915,6 +917,10 @@ public final class GameScreen extends JPanel {
         if (snap.attackDenied() && !prev.attackDenied()) {
             AudioEngine.play(SoundId.UI_BACK);
         }
+        // C3：踩上压力板的上升沿播提示音（platePressedAtMs 只在踩上那一帧更新）
+        if (snap.platePressedAtMs() > prev.platePressedAtMs()) {
+            AudioEngine.play(SoundId.STAR);
+        }
     }
 
     private static int keyCountOf(ExploreSnapshot snap) {
@@ -956,6 +962,7 @@ public final class GameScreen extends JPanel {
         exploreStomps = snap.stomps();
         exploreWallsBroken = snap.wallsBroken();
         exploreWallsTotal = snap.wallsTotal();
+        exploreTimedGateCount = snap.timedGates().size();
         exploreMapOpen = false;
         exploreTabHeld = false;
         exploreSelectIndex = exploreLevelNo;
@@ -3182,7 +3189,8 @@ public final class GameScreen extends JPanel {
                 + " · " + selLevel.worldWidth() + "px（" + (selLevel.worldWidth() / 800) + " 屏）"
                 + " · 金币 " + selLevel.coins().size() + " · 晶石 " + selLevel.pearls().size()
                 + " · 检查点 " + selLevel.checkpoints().size() + " · 敌人 " + totalEnemies(selLevel)
-                + (selLevel.walls().isEmpty() ? "" : " · 藤蔓墙 " + selLevel.walls().size()),
+                + (selLevel.walls().isEmpty() ? "" : " · 藤蔓墙 " + selLevel.walls().size())
+                + (selLevel.timedGates().isEmpty() ? "" : " · 棘门 " + selLevel.timedGates().size()),
                 400, detail.y + 22);
 
         if (!selUnlocked) {
@@ -3240,7 +3248,7 @@ public final class GameScreen extends JPanel {
         g2.setFont(F_SMALL);
         g2.setColor(new Color(0xBFD3E6));
         drawCentered(g2, "检查点碰触激活，受伤回旗子重生（金币保留、区段不回刷）· Tab 看全屏地图 · 3 心用尽即失败", 400, 514);
-        drawCentered(g2, "J 攻击：短刃近战 / 长枪贯穿 / 短弓远程（箭袋 12，碰检查点补满）· 高台藏晶石；钥匙开闸门，武器破藤墙", 400, 532);
+        drawCentered(g2, "J 攻击：短刃 / 长枪 / 短弓（箭 12，检查点补满）· 高台藏晶石 · 钥匙开闸门 · 武器破藤墙 · 踩板开棘门", 400, 532);
         if (!notice.isBlank()) {
             g2.setFont(F_SMALL);
             g2.setColor(new Color(0xFFC857));
@@ -3321,7 +3329,8 @@ public final class GameScreen extends JPanel {
         drawCentered(g2, "全程 " + level.worldWidth() + "px · 检查点 " + level.checkpoints().size()
                 + " 个 · 敌人 " + totalEnemies(level) + " 只 · 武器击败 " + exploreKills
                 + " · 踩踏 " + exploreStomps
-                + (exploreWallsTotal > 0 ? " · 破墙 " + exploreWallsBroken + "/" + exploreWallsTotal : ""),
+                + (exploreWallsTotal > 0 ? " · 破墙 " + exploreWallsBroken + "/" + exploreWallsTotal : "")
+                + (exploreTimedGateCount > 0 ? " · 棘门 " + exploreTimedGateCount + " 座" : ""),
                 400, 346);
         g2.setFont(F_BODY);
         g2.setColor(exploreNewBest ? new Color(0xFFD24A) : MUTED);

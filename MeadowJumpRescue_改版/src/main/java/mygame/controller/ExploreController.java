@@ -86,6 +86,16 @@ public class ExploreController {
     private double wallHitAtMs = -1;
     private double wallBrokenAtMs = -1;
 
+    /**
+     * 踩板限时藤门（C3）：下标与 level.plates() / timedGates() 一一对应。
+     * platePressed 记录本帧玩家是否踩住板；timedGateOpenUntilMs 是棘门保持开启到的逻辑时刻（0 = 从未开启）。
+     */
+    private final boolean[] platePressed;
+    private final double[] timedGateOpenUntilMs;
+    /** 最近一次踩上压力板（上升沿）/ 撞上关闭棘门的逻辑时刻（毫秒）；-1 表示尚未发生。 */
+    private double platePressedAtMs = -1;
+    private double timedGateBlockedAtMs = -1;
+
     /** 本局带入的武器（D 阶段：默认短刃；入口页选择后从构造传入）。 */
     private final Weapon weapon;
     /** 当前攻击帧：-1 表示空闲；0 起按「前摇 → 命中 → 收招」推进，播完回到 -1。 */
@@ -179,6 +189,8 @@ public class ExploreController {
         for (int i = 0; i < wallHp.length; i++) {
             wallHp[i] = level.walls().get(i).hp();
         }
+        this.platePressed = new boolean[level.plates().size()];
+        this.timedGateOpenUntilMs = new double[level.timedGates().size()];
         this.explored = new BitSet();
         if (initialFog != null) {
             this.explored.or(initialFog);
@@ -544,6 +556,8 @@ public class ExploreController {
         clampPlayer();
         applyGates();
         applyWalls();
+        updatePressurePlates();
+        applyTimedGates();
     }
 
     /**
@@ -589,6 +603,51 @@ public class ExploreController {
                 player.x = w.x() + w.width();
             }
             wallBlockedAtMs = elapsedMs;
+        }
+    }
+
+    /**
+     * C3：压力板检测。踩住某块板时把对应棘门的开启截止时刻刷新为 {@code elapsedMs + openMs}
+     * （持续站着就一直开、离开后保留剩余时间）；上升沿记录 {@code platePressedAtMs} 供提示 / 音效。
+     */
+    private void updatePressurePlates() {
+        List<ExploreLevel.PressurePlate> plates = level.plates();
+        List<ExploreLevel.TimedGate> gates = level.timedGates();
+        for (int i = 0; i < plates.size(); i++) {
+            ExploreLevel.PressurePlate p = plates.get(i);
+            boolean over = overlaps(player, p.x(), p.y(), p.width(), p.height());
+            if (over) {
+                if (!platePressed[i]) {
+                    platePressedAtMs = elapsedMs;
+                }
+                if (i < gates.size()) {
+                    timedGateOpenUntilMs[i] = elapsedMs + gates.get(i).openMs();
+                }
+            }
+            platePressed[i] = over;
+        }
+    }
+
+    /**
+     * C3：未开启的限时藤门横向阻挡玩家（与闸门 / 藤墙同推法），并记录最近一次撞门时刻
+     * （HUD 用它在 1.6s 内提示「棘门紧闭 —— 踩上压力板开门」）；关闭瞬间若玩家卡在门里按较近一侧推出。
+     */
+    private void applyTimedGates() {
+        List<ExploreLevel.TimedGate> gates = level.timedGates();
+        for (int i = 0; i < gates.size(); i++) {
+            if (isTimedGateOpen(i)) {
+                continue;
+            }
+            ExploreLevel.TimedGate gt = gates.get(i);
+            if (!overlaps(player, gt.x(), gt.y(), gt.width(), gt.height())) {
+                continue;
+            }
+            if (player.x + player.width / 2 < gt.x() + gt.width() / 2) {
+                player.x = gt.x() - player.width;
+            } else {
+                player.x = gt.x() + gt.width();
+            }
+            timedGateBlockedAtMs = elapsedMs;
         }
     }
 
@@ -918,6 +977,9 @@ public class ExploreController {
         cancelAttack();
         arrows.clear();
         refillQuiver();
+        for (int i = 0; i < platePressed.length; i++) {
+            platePressed[i] = false;
+        }
         lives--;
         if (lives <= 0) {
             lives = 0;
@@ -1026,6 +1088,20 @@ public class ExploreController {
             wallViews.add(new ExploreSnapshot.WallView(w.x(), w.y(), w.width(), w.height(),
                     wallHp[i], w.hp()));
         }
+        List<ExploreSnapshot.PlateView> plateViews = new ArrayList<>();
+        for (int i = 0; i < platePressed.length; i++) {
+            ExploreLevel.PressurePlate pl = level.plates().get(i);
+            plateViews.add(new ExploreSnapshot.PlateView(pl.x(), pl.y(), pl.width(), pl.height(),
+                    platePressed[i]));
+        }
+        List<ExploreSnapshot.TimedGateView> timedGateViews = new ArrayList<>();
+        for (int i = 0; i < timedGateOpenUntilMs.length; i++) {
+            ExploreLevel.TimedGate tg = level.timedGates().get(i);
+            boolean open = isTimedGateOpen(i);
+            double remainMs = open ? Math.max(0.0, timedGateOpenUntilMs[i] - elapsedMs) : 0.0;
+            timedGateViews.add(new ExploreSnapshot.TimedGateView(tg.x(), tg.y(), tg.width(), tg.height(),
+                    open, remainMs, tg.openMs()));
+        }
         snapshot = new ExploreSnapshot(
                 level.id(),
                 level.name(),
@@ -1070,7 +1146,11 @@ public class ExploreController {
                 wallHits,
                 wallBlockedAtMs,
                 wallHitAtMs,
-                wallBrokenAtMs);
+                wallBrokenAtMs,
+                List.copyOf(plateViews),
+                List.copyOf(timedGateViews),
+                platePressedAtMs,
+                timedGateBlockedAtMs);
     }
 
     // ===================== 只读访问 / 测试入口 =====================
@@ -1165,6 +1245,46 @@ public class ExploreController {
     /** 本局累计命中藤蔓墙次数（含击破那一下）。 */
     public int wallHits() {
         return wallHits;
+    }
+
+    /** 下标 {@code index} 的限时藤门当前是否开启（越界返回 false；1e-9 容差吸收浮点累计误差）。 */
+    public boolean isTimedGateOpen(int index) {
+        return index >= 0 && index < timedGateOpenUntilMs.length
+                && elapsedMs < timedGateOpenUntilMs[index] - 1e-9;
+    }
+
+    /** 当前开启中的限时藤门座数。 */
+    public int timedGatesOpen() {
+        int count = 0;
+        for (int i = 0; i < timedGateOpenUntilMs.length; i++) {
+            if (isTimedGateOpen(i)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** 下标 {@code index} 的限时藤门剩余开启毫秒（关闭 / 越界返回 0）。 */
+    public double timedGateRemainMs(int index) {
+        if (!isTimedGateOpen(index)) {
+            return 0.0;
+        }
+        return Math.max(0.0, timedGateOpenUntilMs[index] - elapsedMs);
+    }
+
+    /** 下标 {@code index} 的压力板本帧是否被踩住（越界返回 false）。 */
+    public boolean isPlatePressed(int index) {
+        return index >= 0 && index < platePressed.length && platePressed[index];
+    }
+
+    /** 最近一次踩上压力板（上升沿）的逻辑时刻（毫秒）；-1 表示尚未发生。 */
+    public double platePressedAtMs() {
+        return platePressedAtMs;
+    }
+
+    /** 最近一次撞上关闭棘门的逻辑时刻（毫秒）；-1 表示尚未发生。 */
+    public double timedGateBlockedAtMs() {
+        return timedGateBlockedAtMs;
     }
 
     /** 暂停 / 恢复逻辑（打开全屏地图时使用；暂停期间 stepFrame 只发布快照）。 */

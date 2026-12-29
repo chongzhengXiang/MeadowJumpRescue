@@ -3,22 +3,23 @@ package mygame.model;
 import java.util.List;
 
 /**
- * 探索闯关关卡表（静态）：第 1 关「林间小道」（2 屏 = 1600px）与第 2 关「萤沼藤径」（3 屏 = 2560px）。
+ * 探索闯关关卡表（静态）：第 1 关「林间小道」（2 屏 = 1600px）、第 2 关「萤沼藤径」（3 屏 = 2560px）
+ * 与第 3 关「赤暮棘门」（4 屏 = 3200px）。
  *
  * <p>与现有 {@link LevelCatalog}（单人 5 关）和 {@link CoopCatalog}（双人 10 关）完全独立；
- * 选关页、存档、进度与结算均按 {@link #LEVEL_COUNT} 作多关数据驱动，后续加关（C3 等）
- * 在本类追加并同步 {@link #LEVEL_COUNT} 即可。</p>
+ * 选关页、存档、进度与结算均按 {@link #LEVEL_COUNT} 作多关数据驱动，后续加关在本类追加并
+ * 同步 {@link #LEVEL_COUNT} 即可（第 4 关起选关页需改两行 / 分页）。</p>
  */
 public final class ExploreCatalog {
 
-    /** 关卡总数（C1：1 关 → C2：2 关）。 */
-    public static final int LEVEL_COUNT = 2;
+    /** 关卡总数（C1：1 关 → C2：2 关 → C3：3 关）。 */
+    public static final int LEVEL_COUNT = 3;
     /** 每关满分星数：过关 1★ + 用时达标 1★ + 集齐晶石 1★。 */
     public static final int STARS_PER_LEVEL = 3;
-    /** 全部关卡满星总数（= 关卡数 × 每关 3★；C2 为 6）。 */
+    /** 全部关卡满星总数（= 关卡数 × 每关 3★；C3 为 9）。 */
     public static final int MAX_STARS = LEVEL_COUNT * STARS_PER_LEVEL;
 
-    private static final List<ExploreLevel> LEVELS = List.of(buildLevel1(), buildLevel2());
+    private static final List<ExploreLevel> LEVELS = List.of(buildLevel1(), buildLevel2(), buildLevel3());
 
     private ExploreCatalog() {
         throw new AssertionError("ExploreCatalog is a static table");
@@ -197,5 +198,126 @@ public final class ExploreCatalog {
                 platforms, checkpoints, sections, coins, pearls,
                 2490, groundTop - ExploreLevel.GOAL_HEIGHT, 40.0,
                 List.of(), List.of(), rooms, walls);
+    }
+
+    /**
+     * 第 3 关「赤暮棘门」（C3）：4 屏宽（3200px），赤暮荆棘主题（下标 3），5 个 640px 房间块。
+     * 本关不设钥匙 / 闸门 / 藤蔓墙，主题机制是**踩板限时藤门**：踩上压力板把对应棘门打开
+     * 3.0 秒（踩住持续刷新），门关时横向阻挡、高 300px 不可跳过；状态是本局瞬时状态、不写存档。
+     *
+     * <p>房间块：霞光草坡 [0,640) / 棘门初试 [640,1280) / 刺藤峡谷 [1280,1920) /
+     * 赤霞高台 [1920,2560) / 暮棘祭坛 [2560,3200)。</p>
+     *
+     * <p>检查点 3 个：x=680（门 1 之前）、x=1340（门 1 之后）、x=2600（门 2 之前）。
+     * 两组板门：板 (1050,532,64×8) → 门 (1210,240,48×300, 3000ms)；
+     * 板 (2700,532,64×8) → 门 (2880,240,48×300, 3000ms)。
+     * 15 块平台（最高顶 360，全部高于门顶 + 跳跃上限）、12 只敌人 12 个区段、20 枚金币、
+     * 3 颗晶石分别在 P2 / P8 / P15 上方（第 3 颗在门 2 之后）。</p>
+     *
+     * <p>评价：过关 1★；通关用时 ≤ 52.0 秒再 +1★；集齐 3 颗晶石再 +1★。</p>
+     */
+    private static ExploreLevel buildLevel3() {
+        int groundTop = GameConfig.GROUND_TOP;
+        List<GameConfig.Platform> platforms = List.of(
+                // 房间 1 霞光草坡
+                new GameConfig.Platform(150, 450, 150, 16),
+                new GameConfig.Platform(360, 410, 140, 16),
+                new GameConfig.Platform(520, 445, 120, 16),
+                // 房间 2 棘门初试（门 1 在 1210）
+                new GameConfig.Platform(720, 440, 140, 16),
+                new GameConfig.Platform(920, 395, 130, 16),
+                new GameConfig.Platform(1080, 445, 110, 16),
+                // 房间 3 刺藤峡谷
+                new GameConfig.Platform(1400, 440, 140, 16),
+                new GameConfig.Platform(1600, 400, 130, 16),
+                new GameConfig.Platform(1780, 445, 130, 16),
+                // 房间 4 赤霞高台（三段阶梯，P12 为全关最高平台）
+                new GameConfig.Platform(1980, 440, 130, 16),
+                new GameConfig.Platform(2180, 395, 120, 16),
+                new GameConfig.Platform(2360, 360, 130, 16),
+                new GameConfig.Platform(2320, 455, 120, 16),
+                // 房间 5 暮棘祭坛（门 2 在 2880，门后两段平台放第 3 颗晶石）
+                new GameConfig.Platform(2940, 445, 110, 16),
+                new GameConfig.Platform(3050, 395, 80, 16));
+        List<Checkpoint> checkpoints = List.of(
+                new Checkpoint(680, groundTop - Checkpoint.DEFAULT_HEIGHT),
+                new Checkpoint(1340, groundTop - Checkpoint.DEFAULT_HEIGHT),
+                new Checkpoint(2600, groundTop - Checkpoint.DEFAULT_HEIGHT));
+        List<ExploreLevel.Section> sections = List.of(
+                new ExploreLevel.Section(0, List.of(
+                        new ExploreLevel.EnemySpawn(EnemyKind.SLIME, 260, groundTop - Slime.HEIGHT, 1))),
+                new ExploreLevel.Section(400, List.of(
+                        new ExploreLevel.EnemySpawn(EnemyKind.BAT, 470, 460, -1))),
+                new ExploreLevel.Section(640, List.of(
+                        new ExploreLevel.EnemySpawn(EnemyKind.SLIME, 780, groundTop - Slime.HEIGHT, 1))),
+                new ExploreLevel.Section(1000, List.of(
+                        new ExploreLevel.EnemySpawn(EnemyKind.BAT, 1020, 460, -1))),
+                new ExploreLevel.Section(1280, List.of(
+                        new ExploreLevel.EnemySpawn(EnemyKind.BAT, 1460, 460, 1))),
+                new ExploreLevel.Section(1480, List.of(
+                        new ExploreLevel.EnemySpawn(EnemyKind.SLIME, 1570, groundTop - Slime.HEIGHT, -1))),
+                new ExploreLevel.Section(1700, List.of(
+                        new ExploreLevel.EnemySpawn(EnemyKind.TURTLE, 1840, groundTop - Turtle.HEIGHT, 1))),
+                new ExploreLevel.Section(1920, List.of(
+                        new ExploreLevel.EnemySpawn(EnemyKind.SLIME, 2080, groundTop - Slime.HEIGHT, 1))),
+                new ExploreLevel.Section(2150, List.of(
+                        new ExploreLevel.EnemySpawn(EnemyKind.BAT, 2260, 470, -1))),
+                new ExploreLevel.Section(2380, List.of(
+                        new ExploreLevel.EnemySpawn(EnemyKind.SLIME, 2440, groundTop - Slime.HEIGHT, -1))),
+                new ExploreLevel.Section(2560, List.of(
+                        new ExploreLevel.EnemySpawn(EnemyKind.BAT, 2800, 465, -1))),
+                new ExploreLevel.Section(2940, List.of(
+                        new ExploreLevel.EnemySpawn(EnemyKind.SLIME, 2990, groundTop - Slime.HEIGHT, 1))));
+        List<ExploreLevel.CoinSpot> coins = List.of(
+                // 房间 1
+                new ExploreLevel.CoinSpot(180, 414),
+                new ExploreLevel.CoinSpot(400, 374),
+                new ExploreLevel.CoinSpot(560, 409),
+                new ExploreLevel.CoinSpot(260, 504),
+                // 房间 2
+                new ExploreLevel.CoinSpot(750, 404),
+                new ExploreLevel.CoinSpot(950, 359),
+                new ExploreLevel.CoinSpot(1100, 409),
+                new ExploreLevel.CoinSpot(880, 504),
+                // 房间 3
+                new ExploreLevel.CoinSpot(1430, 404),
+                new ExploreLevel.CoinSpot(1630, 364),
+                new ExploreLevel.CoinSpot(1810, 409),
+                new ExploreLevel.CoinSpot(1520, 504),
+                // 房间 4
+                new ExploreLevel.CoinSpot(2010, 404),
+                new ExploreLevel.CoinSpot(2210, 359),
+                new ExploreLevel.CoinSpot(2390, 324),
+                new ExploreLevel.CoinSpot(2470, 504),
+                // 房间 5
+                new ExploreLevel.CoinSpot(2640, 504),
+                new ExploreLevel.CoinSpot(2790, 504),
+                new ExploreLevel.CoinSpot(2970, 409),
+                new ExploreLevel.CoinSpot(3080, 359));
+        // 3 颗晶石：P2 / P8 / P15 上方（高差 30~55px，起跳可得；P15 在门 2 之后）
+        List<ExploreLevel.CoinSpot> pearls = List.of(
+                new ExploreLevel.CoinSpot(420, 335),
+                new ExploreLevel.CoinSpot(1650, 330),
+                new ExploreLevel.CoinSpot(3065, 345));
+        // 压力板：贴地（底边 540），分别位于门 1 / 门 2 左侧
+        List<ExploreLevel.PressurePlate> plates = List.of(
+                new ExploreLevel.PressurePlate(1050, 532, 64, 8),
+                new ExploreLevel.PressurePlate(2700, 532, 64, 8));
+        // 限时藤门：立地高 300px（不可跳过），踩对应压力板后开启 3.0 秒
+        List<ExploreLevel.TimedGate> timedGates = List.of(
+                new ExploreLevel.TimedGate(1210, 240, 48, 300, 3000),
+                new ExploreLevel.TimedGate(2880, 240, 48, 300, 3000));
+        List<ExploreLevel.Room> rooms = List.of(
+                new ExploreLevel.Room(0, 640, "霞光草坡"),
+                new ExploreLevel.Room(640, 640, "棘门初试"),
+                new ExploreLevel.Room(1280, 640, "刺藤峡谷"),
+                new ExploreLevel.Room(1920, 640, "赤霞高台"),
+                new ExploreLevel.Room(2560, 640, "暮棘祭坛"));
+        return new ExploreLevel(
+                3, "赤暮棘门", 3200, 3,
+                60, groundTop - Player.HEIGHT,
+                platforms, checkpoints, sections, coins, pearls,
+                3130, groundTop - ExploreLevel.GOAL_HEIGHT, 52.0,
+                List.of(), List.of(), rooms, List.of(), plates, timedGates);
     }
 }

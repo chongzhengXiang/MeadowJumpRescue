@@ -76,7 +76,14 @@ public record ExploreSnapshot(
         /** 最近一次撞上未破藤蔓墙 / 命中墙 / 破墙的逻辑时刻（毫秒）；-1 表示尚未发生。 */
         double wallBlockedAtMs,
         double wallHitAtMs,
-        double wallBrokenAtMs) {
+        double wallBrokenAtMs,
+        /** 压力板（C3；pressed=本帧玩家正踩住）。 */
+        List<PlateView> plates,
+        /** 限时藤门（C3；open=当前开启，remainMs/openMs 驱动倒计时条）。 */
+        List<TimedGateView> timedGates,
+        /** 最近一次踩上压力板（上升沿）/ 撞上关闭棘门的逻辑时刻（毫秒）；-1 表示尚未发生。 */
+        double platePressedAtMs,
+        double timedGateBlockedAtMs) {
 
     /** 检查点旗子的绘制状态。 */
     public record CheckpointView(int x, int y, int width, int height, boolean active) {
@@ -113,6 +120,15 @@ public record ExploreSnapshot(
 
     /** 可破坏藤蔓墙视图（C2）：只包含尚未破坏的墙；{@code hp}/{@code maxHp} 驱动裂纹绘制。 */
     public record WallView(int x, int y, int width, int height, int hp, int maxHp) {
+    }
+
+    /** 压力板视图（C3）：{@code pressed} 表示本帧玩家正踩在板上（驱动板下沉与亮面）。 */
+    public record PlateView(int x, int y, int width, int height, boolean pressed) {
+    }
+
+    /** 限时藤门视图（C3）：{@code remainMs} 为剩余开启毫秒（关闭时为 0，刚开启时等于 {@code openMs}）。 */
+    public record TimedGateView(int x, int y, int width, int height,
+                                boolean open, double remainMs, int openMs) {
     }
 
     /**

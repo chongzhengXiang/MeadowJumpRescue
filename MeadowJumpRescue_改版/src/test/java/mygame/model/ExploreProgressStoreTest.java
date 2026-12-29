@@ -162,7 +162,7 @@ class ExploreProgressStoreTest {
         String missingPearls = "DEEPREEF 1\nlevel 1 stars 2 time 10.0 coins 1\n";
         String badCoins = "DEEPREEF 1\nlevel 1 stars 2 time 10.0 coins -1 pearls 0\n";
         String badTime = "DEEPREEF 1\nlevel 1 stars 2 time abc coins 1 pearls 0\n";
-        String badLevel = "DEEPREEF 1\nlevel 3 stars 2 time 10.0 coins 1 pearls 0\n";
+        String badLevel = "DEEPREEF 1\nlevel 4 stars 2 time 10.0 coins 1 pearls 0\n";
         String duplicateNew = "DEEPREEF 1\n"
                 + "level 1 stars 2 time 10.0 coins 1 pearls 0\n"
                 + "level 1 stars 1 time 9.0 coins 1 pearls 0\n";
@@ -192,7 +192,7 @@ class ExploreProgressStoreTest {
         assertThrows(InvalidSaveFileException.class, () -> ExploreProgressStore.parse(""));
         assertThrows(InvalidSaveFileException.class, () -> ExploreProgressStore.parse("BADMAGIC 1\n"));
         assertThrows(InvalidSaveFileException.class,
-                () -> ExploreProgressStore.parse("DEEPREEF 1\nlevel 3 cleared 1 time 10.0 coins 1\n"));
+                () -> ExploreProgressStore.parse("DEEPREEF 1\nlevel 4 cleared 1 time 10.0 coins 1\n"));
         assertThrows(InvalidSaveFileException.class,
                 () -> ExploreProgressStore.parse("DEEPREEF 1\nlevel 1 cleared 1 time -3 coins 1\n"));
         assertThrows(InvalidSaveFileException.class,
@@ -232,6 +232,34 @@ class ExploreProgressStoreTest {
         assertEquals(15, back.bestCoinsOf(2));
         assertEquals(2, back.bestPearlsOf(2));
         assertEquals(5, back.totalStars());
+    }
+
+    @Test
+    void levelThreeStarsAndRecordRoundTrip() throws Exception {
+        ExploreLevel lv3 = ExploreCatalog.level(3);
+        assertEquals(52.0, lv3.parTimeSec());
+        assertEquals(3, ExploreProgress.computeStars(lv3, 52.0, 3), "≤ 52 秒 + 集齐晶石 = 3★");
+        assertEquals(2, ExploreProgress.computeStars(lv3, 52.1, 3), "超时只能拿过关 + 晶石");
+        assertEquals(2, ExploreProgress.computeStars(lv3, 51.9, 2));
+
+        ExploreProgress p = new ExploreProgress();
+        assertFalse(p.isUnlocked(3), "第 3 关需先通关第 2 关");
+        assertTrue(p.recordClear(1, 3, 20.0, 10, 3));
+        assertFalse(p.isUnlocked(3), "只通关第 1 关还不能解锁第 3 关");
+        assertTrue(p.recordClear(2, 2, 39.9, 15, 2));
+        assertTrue(p.isUnlocked(3), "通关第 2 关后第 3 关解锁");
+        assertTrue(p.recordClear(3, 3, 50.5, 20, 3));
+        assertEquals(8, p.totalStars());
+        assertEquals(3, p.clearedCount());
+        String text = ExploreProgressStore.format(p);
+        assertTrue(text.contains("level 3 stars 3 time 50.5 coins 20 pearls 3\n"), text);
+        ExploreProgress back = ExploreProgressStore.parse(text);
+        assertTrue(back.isCleared(3));
+        assertEquals(3, back.starsOf(3));
+        assertEquals(50.5, back.bestTimeOf(3));
+        assertEquals(20, back.bestCoinsOf(3));
+        assertEquals(3, back.bestPearlsOf(3));
+        assertEquals(8, back.totalStars());
     }
 
     @Test
@@ -385,7 +413,7 @@ class ExploreProgressStoreTest {
         assertThrows(InvalidSaveFileException.class,
                 () -> ExploreProgressStore.parse("DEEPREEF 1\nfog 1 cols 10 rows 4 bits\n"));
         assertThrows(InvalidSaveFileException.class,
-                () -> ExploreProgressStore.parse("DEEPREEF 1\nfog 3 cols 10 rows 4 bits " + zero40 + "\n"));
+                () -> ExploreProgressStore.parse("DEEPREEF 1\nfog 4 cols 10 rows 4 bits " + zero40 + "\n"));
         assertThrows(InvalidSaveFileException.class,
                 () -> ExploreProgressStore.parse("DEEPREEF 1\nfog x cols 10 rows 4 bits " + zero40 + "\n"));
         assertThrows(InvalidSaveFileException.class,

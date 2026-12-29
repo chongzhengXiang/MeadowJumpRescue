@@ -19,7 +19,7 @@ class ExploreLevelTest {
 
     @Test
     void levelOneIsValidWideLevel() {
-        assertEquals(2, ExploreCatalog.LEVEL_COUNT);
+        assertEquals(3, ExploreCatalog.LEVEL_COUNT);
         ExploreLevel level = ExploreCatalog.level(1);
         assertEquals(1, level.id());
         assertFalse(level.name().isBlank());
@@ -32,8 +32,9 @@ class ExploreLevelTest {
         // C1 评价：第 1 关三星线改为 22.0 秒（原 A 阶段占位 40.0 秒）
         assertEquals(22.0, level.parTimeSec());
         assertEquals(3, ExploreCatalog.STARS_PER_LEVEL);
-        assertEquals(6, ExploreCatalog.MAX_STARS, "C2 两关 × 每关 3★");
+        assertEquals(9, ExploreCatalog.MAX_STARS, "C3 三关 × 每关 3★");
         assertTrue(level.walls().isEmpty(), "第 1 关沿用钥匙闸门，没有可破坏藤蔓墙");
+        assertTrue(level.plates().isEmpty() && level.timedGates().isEmpty(), "第 1 关没有压力板 / 限时藤门");
         // 出生点在左侧且在世界内
         assertTrue(level.spawnX() >= 0 && level.spawnX() + Player.WIDTH <= level.worldWidth());
         assertEquals(GameConfig.GROUND_TOP, level.spawnY() + Player.HEIGHT, "出生点应站在地面上");
@@ -396,6 +397,190 @@ class ExploreLevelTest {
                 List.of(wall));
     }
 
+    // ===================== C3 第 3 关：赤暮棘门 + 踩板限时藤门 =====================
+
+    @Test
+    void levelThreeIsValidWideLevel() {
+        ExploreLevel level = ExploreCatalog.level(3);
+        assertEquals(3, level.id());
+        assertEquals("赤暮棘门", level.name());
+        assertEquals(3200, level.worldWidth());
+        assertEquals(3, level.themeIndex(), "第 3 关主题为赤暮荆棘（下标 3）");
+        assertEquals(52.0, level.parTimeSec());
+        assertEquals(GameConfig.GROUND_TOP, level.spawnY() + Player.HEIGHT, "出生点应站在地面上");
+        assertTrue(level.keys().isEmpty() && level.gates().isEmpty(), "第 3 关不设钥匙闸门");
+        assertTrue(level.walls().isEmpty(), "第 3 关不混可破坏藤蔓墙（只做新机制）");
+        assertEquals(3, level.checkpoints().size());
+        assertEquals(3, level.pearls().size());
+        assertEquals(20, level.coins().size());
+        assertEquals(15, level.platforms().size());
+        assertEquals(2, level.plates().size());
+        assertEquals(2, level.timedGates().size());
+        int enemyCount = 0;
+        for (ExploreLevel.Section sec : level.sections()) {
+            enemyCount += sec.spawns().size();
+        }
+        assertEquals(12, enemyCount);
+        assertEquals(12, level.sections().size(), "第 3 关 12 只敌人分布在 12 个区段");
+        assertEquals(3130, level.goalX());
+        // 3 颗晶石都悬浮在可达平台上方（高差 ≤ JUMP_PEAK）
+        for (ExploreLevel.CoinSpot pearl : level.pearls()) {
+            int bottom = pearl.y() + ExploreLevel.PEARL_SIZE;
+            boolean overPlatform = false;
+            for (GameConfig.Platform p : level.platforms()) {
+                boolean horizontallyOver = pearl.x() + ExploreLevel.PEARL_SIZE > p.x()
+                        && pearl.x() < p.x() + p.width();
+                if (horizontallyOver && p.y() - bottom >= 0 && p.y() - bottom <= JUMP_PEAK) {
+                    overPlatform = true;
+                }
+            }
+            assertTrue(overPlatform, "第 3 关晶石应悬浮在可达平台上方（≤" + JUMP_PEAK + "px）: " + pearl);
+        }
+    }
+
+    @Test
+    void levelThreeHasFiveAlignedRoomsCoveringWorld() {
+        ExploreLevel level = ExploreCatalog.level(3);
+        List<ExploreLevel.Room> rooms = level.rooms();
+        assertEquals(5, rooms.size(), "第 3 关按 640×5 切成 5 个房间块");
+        String[] names = {"霞光草坡", "棘门初试", "刺藤峡谷", "赤霞高台", "暮棘祭坛"};
+        int cursor = 0;
+        for (int i = 0; i < rooms.size(); i++) {
+            ExploreLevel.Room r = rooms.get(i);
+            assertEquals(cursor, r.x(), "房间块必须首尾相接");
+            assertEquals(640, r.width(), "房间 " + i + " 宽度");
+            assertEquals(names[i], r.name());
+            assertEquals(0, r.x() % ExploreFog.CELL);
+            cursor = r.x() + r.width();
+        }
+        assertEquals(level.worldWidth(), cursor, "房间块须铺满整个世界宽度");
+        // 内容归属：房 1 出生+晶石 1；房 2 检查点 1+板 1+门 1；房 3 检查点 2+晶石 2；
+        // 房 4 高台；房 5 检查点 3+板 2+门 2+晶石 3+终点
+        assertEquals(0, roomIndexOf(level, level.spawnX()));
+        assertEquals(0, roomIndexOf(level, level.pearls().get(0).x()));
+        assertEquals(1, roomIndexOf(level, level.checkpoints().get(0).x()));
+        assertEquals(1, roomIndexOf(level, level.plates().get(0).x()));
+        assertEquals(1, roomIndexOf(level, level.timedGates().get(0).x()));
+        assertEquals(2, roomIndexOf(level, level.checkpoints().get(1).x()));
+        assertEquals(2, roomIndexOf(level, level.pearls().get(1).x()));
+        assertEquals(4, roomIndexOf(level, level.checkpoints().get(2).x()));
+        assertEquals(4, roomIndexOf(level, level.plates().get(1).x()));
+        assertEquals(4, roomIndexOf(level, level.timedGates().get(1).x()));
+        assertEquals(4, roomIndexOf(level, level.pearls().get(2).x()));
+        assertEquals(4, roomIndexOf(level, level.goalX()));
+    }
+
+    @Test
+    void levelThreeTimedGatesStandOnGroundAndCannotBeSkipped() {
+        ExploreLevel level = ExploreCatalog.level(3);
+        List<ExploreLevel.PressurePlate> plates = level.plates();
+        List<ExploreLevel.TimedGate> gates = level.timedGates();
+        assertEquals(2, plates.size());
+        assertEquals(2, gates.size());
+        List<Checkpoint> cps = level.checkpoints();
+        assertEquals(680, cps.get(0).x());
+        assertEquals(1340, cps.get(1).x());
+        assertEquals(2600, cps.get(2).x());
+        for (int i = 0; i < gates.size(); i++) {
+            ExploreLevel.TimedGate gate = gates.get(i);
+            ExploreLevel.PressurePlate plate = plates.get(i);
+            // 门立地、300 高、不可跳过，且所有平台都高到翻不过门顶
+            assertEquals(240, gate.y());
+            assertEquals(300, gate.height());
+            assertEquals(48, gate.width());
+            assertEquals(3000, gate.openMs());
+            assertEquals(GameConfig.GROUND_TOP, gate.y() + gate.height(), "限时藤门应立在地面上");
+            assertTrue(gate.height() > JUMP_PEAK + Player.HEIGHT + 100, "限时藤门应高到无法跳过: " + gate);
+            for (GameConfig.Platform p : level.platforms()) {
+                assertTrue(p.y() > gate.y() + JUMP_PEAK, "平台不应高到能翻越限时藤门顶: " + p + " vs " + gate);
+            }
+            // 板贴地、在门左侧、3 秒内跑得到
+            assertEquals(GameConfig.GROUND_TOP, plate.y() + plate.height(), "压力板应贴地: " + plate);
+            assertEquals(64, plate.width());
+            assertEquals(8, plate.height());
+            assertTrue(plate.x() + plate.width() < gate.x(), "压力板应在对应限时藤门左侧");
+            int gap = gate.x() - (plate.x() + plate.width());
+            assertTrue(gap <= 240, "板到门间距应 ≤ 240px（3 秒内从容通过）: gap=" + gap);
+            // 不压检查点 / 终点
+            for (Checkpoint cp : cps) {
+                assertFalse(plate.x() < cp.x() + cp.width() && plate.x() + plate.width() > cp.x(),
+                        "压力板不应压住检查点: " + plate);
+                assertFalse(gate.x() < cp.x() + cp.width() && gate.x() + gate.width() > cp.x(),
+                        "限时藤门不应压住检查点: " + gate);
+            }
+            assertTrue(plate.x() > level.spawnX() && plate.x() + plate.width() < level.goalX());
+            assertTrue(gate.x() + gate.width() < level.goalX(), "限时藤门应在终点左侧");
+            // 两座门按 x 升序
+            if (i > 0) {
+                assertTrue(gate.x() > gates.get(i - 1).x(), "限时藤门应按 x 升序");
+                assertTrue(plate.x() > plates.get(i - 1).x(), "压力板应按 x 升序");
+            }
+            // 门 1 之后有检查点 2、门 2 之前有检查点 3，重开不必回头穿门
+            if (i == 0) {
+                assertTrue(gate.x() + gate.width() < cps.get(1).x(), "检查点 2 应在门 1 之后");
+                assertTrue(cps.get(0).x() + cps.get(0).width() < gate.x(), "检查点 1 应在门 1 之前");
+            } else {
+                assertTrue(cps.get(2).x() + cps.get(2).width() < gate.x(), "检查点 3 应在门 2 之前");
+            }
+        }
+        assertEquals(1210, gates.get(0).x());
+        assertEquals(2880, gates.get(1).x());
+        assertEquals(1050, plates.get(0).x());
+        assertEquals(2700, plates.get(1).x());
+    }
+
+    @Test
+    void invalidTimedGateDataIsRejected() {
+        int ground = GameConfig.GROUND_TOP;
+        // 记录自身校验
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel.PressurePlate(0, 0, 0, 8));
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel.PressurePlate(0, 0, 64, 0));
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel.TimedGate(0, 0, 0, 300, 3000));
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel.TimedGate(0, 0, 48, 0, 3000));
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel.TimedGate(0, 0, 48, 300, 999));
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel.TimedGate(0, 0, 48, 300, 8001));
+        // 合法边界
+        assertEquals(1000, new ExploreLevel.TimedGate(0, 0, 48, 300, 1000).openMs());
+        assertEquals(8000, new ExploreLevel.TimedGate(0, 0, 48, 300, 8000).openMs());
+        // 板门数量不等
+        assertThrows(IllegalArgumentException.class, () -> buildWithGate(
+                List.of(new ExploreLevel.PressurePlate(100, 532, 64, 8)), List.of()));
+        assertThrows(IllegalArgumentException.class, () -> buildWithGate(
+                List.of(), List.of(new ExploreLevel.TimedGate(300, 240, 48, 300, 3000))));
+        // null 列表
+        assertThrows(IllegalArgumentException.class, () -> buildWithGate(null, List.of()));
+        assertThrows(IllegalArgumentException.class, () -> buildWithGate(List.of(), null));
+        // 板越界（右缘超出 1600 / 底边超出 600）
+        assertThrows(IllegalArgumentException.class, () -> buildWithGate(
+                List.of(new ExploreLevel.PressurePlate(1560, 532, 64, 8)),
+                List.of(new ExploreLevel.TimedGate(300, 240, 48, 300, 3000))));
+        assertThrows(IllegalArgumentException.class, () -> buildWithGate(
+                List.of(new ExploreLevel.PressurePlate(100, 600, 64, 8)),
+                List.of(new ExploreLevel.TimedGate(300, 240, 48, 300, 3000))));
+        // 门越界（右缘超出 1600 / 底边超出 600）
+        assertThrows(IllegalArgumentException.class, () -> buildWithGate(
+                List.of(new ExploreLevel.PressurePlate(100, 532, 64, 8)),
+                List.of(new ExploreLevel.TimedGate(1570, 240, 48, 300, 3000))));
+        assertThrows(IllegalArgumentException.class, () -> buildWithGate(
+                List.of(new ExploreLevel.PressurePlate(100, 532, 64, 8)),
+                List.of(new ExploreLevel.TimedGate(300, 400, 48, 300, 3000))));
+        // 合法板门可构造
+        ExploreLevel ok = buildWithGate(
+                List.of(new ExploreLevel.PressurePlate(100, 532, 64, 8)),
+                List.of(new ExploreLevel.TimedGate(300, 240, 48, 300, 3000)));
+        assertEquals(1, ok.plates().size());
+        assertEquals(1, ok.timedGates().size());
+    }
+
+    private static ExploreLevel buildWithGate(List<ExploreLevel.PressurePlate> plates,
+                                              List<ExploreLevel.TimedGate> gates) {
+        int ground = GameConfig.GROUND_TOP;
+        return new ExploreLevel(1, "x", 1600, 0, 60, ground - Player.HEIGHT,
+                List.of(), List.of(), List.of(), List.of(), List.of(), 1500, 0, 30.0,
+                List.of(), List.of(), List.of(new ExploreLevel.Room(0, 1600, "全程")),
+                List.of(), plates, gates);
+    }
+
     @Test
     void defaultConstructorsUseSingleWholeRoom() {
         int ground = GameConfig.GROUND_TOP;
@@ -411,6 +596,8 @@ class ExploreLevelTest {
                 1500, 0, 30.0, List.of(), List.of());
         assertEquals(List.of(new ExploreLevel.Room(0, 1600, "全程")), legacyKeys.rooms());
         assertTrue(legacyKeys.walls().isEmpty(), "旧 17 参构造没有可破坏藤蔓墙");
+        assertTrue(legacyKeys.plates().isEmpty(), "旧 18 参构造没有压力板");
+        assertTrue(legacyKeys.timedGates().isEmpty(), "旧 18 参构造没有限时藤门");
         // 世界宽度不是 160 整数倍时，默认单块右缘 = worldWidth 仍合法
         ExploreLevel odd = new ExploreLevel(1, "非整格宽", 1601, 0,
                 60, ground - Player.HEIGHT,
