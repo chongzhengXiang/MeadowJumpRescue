@@ -40,7 +40,13 @@ public enum SoundId {
     /** 探索闯关·短弓放箭。 */
     BOW("sfx_bow.wav"),
     /** 探索闯关·武器命中。 */
-    HIT("sfx_hit.wav");
+    HIT("sfx_hit.wav"),
+    /** 探索闯关·藤蔓墙被击破。 */
+    WALL_BREAK("sfx_wall_break.wav"),
+    /** 探索闯关·棘门开启。 */
+    GATE_OPEN("sfx_gate_open.wav"),
+    /** 探索闯关·棘门关闭。 */
+    GATE_CLOSE("sfx_gate_close.wav");
 
     private final String file;
 

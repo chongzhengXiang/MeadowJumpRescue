@@ -13,12 +13,12 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/** 音频资源与歌单扫描：18 个音效都能从类路径解出非空 PCM；歌单只收 mp3 / wav 并按文件名排序。 */
+/** 音频资源与歌单扫描：21 个音效都能从类路径解出非空 PCM；歌单只收 mp3 / wav 并按文件名排序。 */
 class AudioAssetsTest {
 
     @Test
     void everySoundIdResolvesToPlayableMonoPcm() throws Exception {
-        assertEquals(18, SoundId.values().length);
+        assertEquals(21, SoundId.values().length);
         for (SoundId id : SoundId.values()) {
             try (InputStream in = AudioAssetsTest.class.getResourceAsStream(id.resourcePath())) {
                 assertNotNull(in, "缺少音效资源: " + id.resourcePath());

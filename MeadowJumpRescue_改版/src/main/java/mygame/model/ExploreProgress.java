@@ -7,9 +7,10 @@ import java.util.BitSet;
  * 探索闯关进度（内存模型）：每关是否通关、历史最高星数、最快用时、最多金币、最多晶石，
  * 以及小地图迷雾的已探索位图。
  *
- * <p>与 {@link CoopProgress} 同风格：通关 / 星级 / 用时 / 金币 / 晶石记录只增不减
- * （星数取最大、用时取最小正值、金币与晶石取最大、通关取「或」）；
- * 探索位图只增不减（{@link #mergeExplored} 取并集）。关卡数量由 {@link ExploreCatalog#LEVEL_COUNT} 决定。</p>
+ * <p>与 {@link CoopProgress} 同风格：通关 / 用时 / 金币 / 晶石记录只增不减
+ * （用时取最小正值、金币与晶石取最大、通关取「或」）；星级由历史最佳用时与最多晶石推导
+ * （见 {@link #recordClear}），保证选关页逐项条件与星星数一致。探索位图只增不减
+ * （{@link #mergeExplored} 取并集）。关卡数量由 {@link ExploreCatalog#LEVEL_COUNT} 决定。</p>
  *
  * <p>评价（C1）：每关满分 {@link ExploreCatalog#STARS_PER_LEVEL} = 3 星 —— 过关 1★；
  * 通关用时 ≤ 关卡 {@link ExploreLevel#parTimeSec()} 再 +1★；集齐本关全部晶石再 +1★
@@ -127,6 +128,10 @@ public final class ExploreProgress {
     /**
      * 记录一次通关：星级 / 用时 / 金币 / 晶石各项分别取历史最佳（通关置为已通过）。
      *
+     * <p>星级（C4 前置调整）：不再只认本局传入的星数，而是先并入本局用时与晶石，再用
+     * {@link #computeStars} 按“历史最佳用时 + 历史最多晶石”重新推导并与已存星级取最大。
+     * 这样选关页逐项 √ 的判定与星星数永远一致（玩家只会升星，不会掉星）。</p>
+     *
      * @param starCount 本局星级（0~{@link ExploreCatalog#STARS_PER_LEVEL}，超出会被夹取）
      * @return 是否有任意一项被刷新（用于决定是否需要写盘与「新纪录」提示）
      */
@@ -136,11 +141,6 @@ public final class ExploreProgress {
         boolean changed = false;
         if (!cleared[i]) {
             cleared[i] = true;
-            changed = true;
-        }
-        int s = Math.max(0, Math.min(ExploreCatalog.STARS_PER_LEVEL, starCount));
-        if (s > stars[i]) {
-            stars[i] = s;
             changed = true;
         }
         int c = Math.max(0, coins);
@@ -156,6 +156,12 @@ public final class ExploreProgress {
         if (Double.isFinite(timeSec) && timeSec > 0
                 && (bestTimeSec[i] <= 0 || timeSec < bestTimeSec[i])) {
             bestTimeSec[i] = timeSec;
+            changed = true;
+        }
+        int derived = computeStars(ExploreCatalog.level(levelNumber), bestTimeSec[i], bestPearls[i]);
+        int s = Math.max(Math.max(0, Math.min(ExploreCatalog.STARS_PER_LEVEL, starCount)), derived);
+        if (s > stars[i]) {
+            stars[i] = s;
             changed = true;
         }
         return changed;

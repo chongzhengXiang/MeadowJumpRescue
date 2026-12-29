@@ -496,7 +496,7 @@ public final class ExploreRenderer {
         if (snap.elapsedMs() <= 10_000.0) {
             g.setFont(FONT_SMALL);
             g.setColor(new Color(0xBFD3E6));
-            drawCentered(g, "←/→ 或 A/D 移动 · 空格/W/↑ 跳跃 · S/↓ 下穿 · J 攻击 · Tab 地图 · Esc 返回", 400, 582);
+            drawCentered(g, "←/→ 或 A/D 移动 · 空格/W/↑ 跳跃 · S/↓ 下穿 · J 攻击 · Tab 地图 · Esc 放弃本关", 400, 582);
         }
 
         // 右上角小地图 + 迷雾（B 阶段）

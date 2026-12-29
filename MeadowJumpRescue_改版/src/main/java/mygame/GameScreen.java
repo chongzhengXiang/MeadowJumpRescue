@@ -111,7 +111,7 @@ public final class GameScreen extends JPanel {
     private static final String COOP_CARD_NAME = "双人闯关";
     private static final String COOP_CARD_DESC = "炎与霜双人合作：\n踩板升桥、跨元素池、同时进门";
     private static final String EXPLORE_CARD_NAME = "探索闯关";
-    private static final String EXPLORE_CARD_DESC = "向右延伸的宽地图\n检查点重生 · 寻找终点旗";
+    private static final String EXPLORE_CARD_DESC = "多屏宽地图 · 检查点重生\n三把武器 · 藤蔓墙 · 限时棘门";
 
     private final ModeRecords records;
     private final LevelProgressStore progressStore;
@@ -154,6 +154,10 @@ public final class GameScreen extends JPanel {
     private long lastJumpSoundAtMs = -10_000L;
     /** 起跳音效去重时间窗（毫秒）：按键瞬发与帧快照兜底只响一声。 */
     private static final long JUMP_SOUND_DEDUPE_MS = 120L;
+    /** 主动放弃的二次确认窗口（毫秒）：第一次 Esc 只提示，窗口内再按一次才真正放弃。 */
+    private static final long ABANDON_CONFIRM_MS = 2500L;
+    /** 第一次 Esc 的时刻（0 = 未处于确认状态）。 */
+    private long abandonArmedAtMs;
     /** 过关浮层出现时刻与已响过的星星数（星星逐颗"叮"一声）。 */
     private long clearOverlayAtMs;
     private int clearStarsSounded;
@@ -538,6 +542,7 @@ public final class GameScreen extends JPanel {
     private void launch(GameMode mode, StageSpec stage) {
         stopController();
         notice = "";
+        abandonArmedAtMs = 0;
         controller = new GameController(mode, stage);
         controller.input().clear();
         lastSnap = controller.snapshot();
@@ -595,30 +600,54 @@ public final class GameScreen extends JPanel {
         phase = Phase.MENU;
     }
 
+    /** Esc：无限模式 / 已达标关卡直接结算；其余情况需连按两次 Esc 确认后才放弃本局。 */
     private void handlePlayEscape() {
         if (controller == null) {
             return;
         }
         GameMode mode = controller.mode();
-        switch (mode) {
-            case TIMED, SURVIVAL -> {
-                // 放弃本局，不写记录
-                stopController();
-                phase = Phase.MENU;
-            }
-            case ENDLESS -> controller.input().requestEnd();
-            case LEVELS -> {
-                FrameSnapshot snap = controller.snapshot();
-                if (snap != null && snap.targetReached()) {
-                    // 已达标但未结算：Esc 视为结算（写入进度后返回选关页）
-                    controller.input().requestEnd();
-                } else {
-                    // 未达标：放弃本局，不计进度
-                    stopController();
-                    phase = Phase.STAGE_SELECT;
-                }
+        if (mode == GameMode.ENDLESS) {
+            controller.input().requestEnd();
+            return;
+        }
+        if (mode == GameMode.LEVELS) {
+            FrameSnapshot snap = controller.snapshot();
+            if (snap != null && snap.targetReached()) {
+                // 已达标但未结算：Esc 视为结算（写入进度后返回选关页）
+                controller.input().requestEnd();
+                return;
             }
         }
+        // 放弃本局：第一次 Esc 只弹提示，2.5 秒内再按一次才真正退出（已捡金币照常入账）
+        if (!armAbandonConfirm()) {
+            return;
+        }
+        FrameSnapshot snap = controller.snapshot();
+        if (snap != null) {
+            creditCoins(snap.coinsCollected());
+        }
+        stopController();
+        phase = mode == GameMode.LEVELS ? Phase.STAGE_SELECT : Phase.MENU;
+    }
+
+    /**
+     * 放弃确认：第一次调用只记录时刻并放提示音（返回 false）；窗口内再次调用返回 true，表示可以真正放弃。
+     */
+    private boolean armAbandonConfirm() {
+        long now = System.currentTimeMillis();
+        if (abandonArmedAtMs > 0 && now - abandonArmedAtMs <= ABANDON_CONFIRM_MS) {
+            abandonArmedAtMs = 0;
+            return true;
+        }
+        abandonArmedAtMs = now;
+        AudioEngine.play(SoundId.UI_BACK);
+        return false;
+    }
+
+    /** 放弃提示条是否还在有效期内（绘制用）。 */
+    private boolean abandonConfirmActive() {
+        return abandonArmedAtMs > 0
+                && System.currentTimeMillis() - abandonArmedAtMs <= ABANDON_CONFIRM_MS;
     }
 
     private void clearNext() {
@@ -709,6 +738,7 @@ public final class GameScreen extends JPanel {
         coopP2JumpHeld = false;
         coopP1JumpAtMs = -10_000L;
         coopP2JumpAtMs = -10_000L;
+        abandonArmedAtMs = 0;
         coop.start();
         phase = Phase.COOP_PLAYING;
     }
@@ -860,6 +890,7 @@ public final class GameScreen extends JPanel {
         exploreJumpAtMs = -10_000L;
         exploreMapOpen = false;
         exploreTabHeld = false;
+        abandonArmedAtMs = 0;
         explore.start();
         phase = Phase.EXPLORE_PLAYING;
     }
@@ -914,6 +945,23 @@ public final class GameScreen extends JPanel {
         if (snap.weaponKills() > prev.weaponKills()) {
             AudioEngine.play(SoundId.HIT);
         }
+        // C4：破墙 / 撞墙 / 棘门开关（全部用快照差分，不改模型与控制器）
+        if (snap.wallsBroken() > prev.wallsBroken()) {
+            AudioEngine.play(SoundId.WALL_BREAK);
+        } else if (snap.wallHits() > prev.wallHits()) {
+            AudioEngine.play(SoundId.HIT);
+        }
+        List<ExploreSnapshot.TimedGateView> curGates = snap.timedGates();
+        List<ExploreSnapshot.TimedGateView> prevGates = prev.timedGates();
+        if (curGates != null && prevGates != null && curGates.size() == prevGates.size()) {
+            for (int i = 0; i < curGates.size(); i++) {
+                if (curGates.get(i).open() == prevGates.get(i).open()) {
+                    continue;
+                }
+                AudioEngine.play(curGates.get(i).open() ? SoundId.GATE_OPEN : SoundId.GATE_CLOSE);
+                break;
+            }
+        }
         if (snap.attackDenied() && !prev.attackDenied()) {
             AudioEngine.play(SoundId.UI_BACK);
         }
@@ -966,6 +1014,8 @@ public final class GameScreen extends JPanel {
         exploreMapOpen = false;
         exploreTabHeld = false;
         exploreSelectIndex = exploreLevelNo;
+        // 金币入账：探索与其它模式一致，胜负都保留本局捡到的金币
+        creditCoins(exploreCoinsCollected);
         if (snap.outcome() == GameState.Outcome.CLEARED) {
             ExploreLevel level = ExploreCatalog.level(exploreLevelNo);
             int stars = ExploreProgress.computeStars(level, exploreTimeSec, explorePearlsCollected);
@@ -1043,7 +1093,7 @@ public final class GameScreen extends JPanel {
                 }
             }
             case RESULT -> {
-                if (code == KeyEvent.VK_ENTER) {
+                if (code == KeyEvent.VK_ENTER || code == KeyEvent.VK_R) {
                     AudioEngine.play(SoundId.UI_CONFIRM);
                     launch(resultMode, null);
                 } else if (code == KeyEvent.VK_ESCAPE) {
@@ -1637,7 +1687,9 @@ public final class GameScreen extends JPanel {
             }
             case KeyEvent.VK_DOWN -> coop.input(1).setDown(true);
             case KeyEvent.VK_ESCAPE -> {
-                AudioEngine.play(SoundId.UI_BACK);
+                if (!armAbandonConfirm()) {
+                    return;
+                }
                 notice = "已放弃本关，可重新选择关卡";
                 backToCoopSelect();
             }
@@ -1773,9 +1825,15 @@ public final class GameScreen extends JPanel {
             case KeyEvent.VK_DOWN, KeyEvent.VK_S -> explore.input().setDown(true);
             case KeyEvent.VK_J -> explore.input().setAttack(true);
             case KeyEvent.VK_ESCAPE -> {
-                AudioEngine.play(SoundId.UI_BACK);
+                if (!armAbandonConfirm()) {
+                    return;
+                }
+                ExploreSnapshot snap = explore.snapshot();
+                if (snap != null) {
+                    creditCoins(snap.coinsCollected());
+                }
                 openExploreSelect();
-                notice = "已放弃本关，可重新开始";
+                notice = "已放弃本关，本局金币已入账，可重新开始";
             }
             default -> {
                 // 其它键忽略
@@ -1936,6 +1994,9 @@ public final class GameScreen extends JPanel {
                             stageIndex = n;
                             AudioEngine.play(SoundId.UI_CONFIRM);
                             startStage(n);
+                        } else {
+                            AudioEngine.play(SoundId.UI_BACK);
+                            notice = "先通关第 " + (n - 1) + " 关才能解锁本关";
                         }
                         return;
                     }
@@ -1949,6 +2010,9 @@ public final class GameScreen extends JPanel {
                             coopIndex = n;
                             AudioEngine.play(SoundId.UI_CONFIRM);
                             startCoop(n);
+                        } else {
+                            AudioEngine.play(SoundId.UI_BACK);
+                            notice = "先通关第 " + (n - 1) + " 关才能解锁本关";
                         }
                         return;
                     }
@@ -1969,10 +2033,18 @@ public final class GameScreen extends JPanel {
                 Rectangle[] lcards = exploreLevelCards();
                 for (int i = 0; i < lcards.length; i++) {
                     if (lcards[i].contains(mx, my)) {
-                        if (exploreSelectIndex != i + 1) {
-                            exploreSelectIndex = i + 1;
+                        int n = i + 1;
+                        boolean unlocked = exploreProgress.isUnlocked(n);
+                        if (exploreSelectIndex != n) {
+                            exploreSelectIndex = n;
                             clearExploreSelectNotice();
-                            AudioEngine.play(SoundId.UI_CONFIRM);
+                            if (unlocked) {
+                                AudioEngine.play(SoundId.UI_CONFIRM);
+                            }
+                        }
+                        if (!unlocked) {
+                            AudioEngine.play(SoundId.UI_BACK);
+                            notice = "先通关第 " + (n - 1) + " 关才能解锁本关";
                         }
                         return;
                     }
@@ -2106,12 +2178,12 @@ public final class GameScreen extends JPanel {
     }
 
     /** 探索闯关照例页两个按钮：开始探索 / 返回主菜单。 */
-    /** 探索选关页关卡卡片：按关卡数自适应居中排成一行（卡 200×140、间距 16；C1 单关居中，最多 3 张一行）。 */
+    /** 探索选关页关卡卡片：按关卡数自适应居中排成一行（3 关 200×140、间距 16；4~5 关自动收窄，C4 前置）。 */
     private static Rectangle[] exploreLevelCards() {
-        final int w = 200;
         final int h = 140;
-        final int gap = 16;
         int n = ExploreCatalog.LEVEL_COUNT;
+        int gap = n >= 5 ? 10 : (n >= 4 ? 12 : 16);
+        int w = Math.min(200, (800 - 60 - (n - 1) * gap) / n);
         int x0 = (800 - (n * w + (n - 1) * gap)) / 2;
         Rectangle[] rs = new Rectangle[n];
         for (int i = 0; i < n; i++) {
@@ -2341,9 +2413,34 @@ public final class GameScreen extends JPanel {
                     paintExploreFailOverlay(g2);
                 }
             }
+            if (abandonConfirmActive()
+                    && (phase == Phase.PLAYING || phase == Phase.COOP_PLAYING
+                    || phase == Phase.EXPLORE_PLAYING)) {
+                paintAbandonHint(g2);
+            }
         } finally {
             g2.dispose();
         }
+    }
+
+    /** 放弃确认提示条：贴在画面底部，2.5 秒内不按第二次 Esc 就自动消失。 */
+    private void paintAbandonHint(Graphics2D g2) {
+        String text = phase == Phase.COOP_PLAYING
+                ? "再按一次 Esc 放弃本关（返回选关页）"
+                : "再按一次 Esc 放弃本局（已捡金币照常入账）";
+        Font old = g2.getFont();
+        g2.setFont(F_BODY);
+        FontMetrics fm = g2.getFontMetrics();
+        int w = fm.stringWidth(text) + 44;
+        int x = (800 - w) / 2;
+        g2.setColor(new Color(8, 16, 28, 225));
+        g2.fillRoundRect(x, 516, w, 36, 12, 12);
+        g2.setColor(new Color(0xFFD24A));
+        g2.setStroke(new BasicStroke(1.5f));
+        g2.drawRoundRect(x, 516, w, 36, 12, 12);
+        g2.setStroke(new BasicStroke(1f));
+        g2.drawString(text, (800 - fm.stringWidth(text)) / 2, 540);
+        g2.setFont(old);
     }
 
     private void paintPlaying(Graphics2D g2) {
@@ -2403,7 +2500,7 @@ public final class GameScreen extends JPanel {
                 "空格 / W / ↑　跳跃",
                 "↓ / S　空中下潜加速",
                 "站在草方块平台上按住 ↓ / S　向下穿过一层",
-                "Esc　放弃本局；无限模式与已达标关卡为结算",
+                "Esc　放弃本局（再按一次确认）；无限模式为结算",
                 "双人闯关：炎 A/D/W/S，霜 ←/→/↑/↓"
         });
         y = drawRuleSection(g2, 58, y + 8, 322, "障碍说明", new String[]{
@@ -2417,10 +2514,10 @@ public final class GameScreen extends JPanel {
                 "拾取金币 +10 分　踩掉敌人 +10 分"
         });
 
-        // 右列：五种玩法规则
+        // 右列：六种玩法规则
         g2.setFont(F_CARD);
         g2.setColor(ACCENT);
-        g2.drawString("五种玩法", 426, 132);
+        g2.drawString("六种玩法", 426, 132);
         g2.setColor(BORDER);
         g2.drawLine(426, 140, 742, 140);
 
@@ -2430,16 +2527,17 @@ public final class GameScreen extends JPanel {
         ry = drawModeRule(g2, 426, ry, 316, "生存模式",
                 "碰敌扣心并回出生点复活，3 颗心用完结算。");
         ry = drawModeRule(g2, 426, ry, 316, "无限模式",
-                "无时间与生命限制；敌人越来越多、越来越快；\n按 Esc 主动结算。");
+                "无时间与生命限制；敌人越来越快，Esc 结算。");
         ry = drawModeRule(g2, 426, ry, 316, "关卡模式",
-                "共 5 关；达成目标或收满本关全部金币会立刻过关，\n并询问是否进入下一关。");
+                "共 5 关；达标或收满金币即过关，逐关解锁。");
         ry = drawModeRule(g2, 426, ry, 316, "双人闯关（10 关）",
-                "炎与霜同屏合作：同属性池安全、异属性扣心；\n踩压力板升吊桥，两人同时站进各自的门过关；\n每关 3★（满星 30★），过关后解锁下一关。");
+                "炎与霜同屏合作：同属性池安全、异属性扣心；\n踩板升桥、同时进门；每关 3★（满星 30★）。");
+        ry = drawModeRule(g2, 426, ry, 316, "探索闯关（3 关）",
+                "多屏宽地图：检查点重生、迷雾小地图；\n武器 J 攻击、Tab 看地图；每关满星 9★。");
 
         g2.setFont(F_SMALL);
         g2.setColor(MUTED);
-        g2.drawString("双人评星：过关 1★；用时达标 +1★；集齐晶石 +1★。", 426, ry + 8);
-        g2.drawString("双人键位：炎 A/D/W/S；霜 ←/→/↑/↓；Esc 回选关。", 426, ry + 24);
+        g2.drawString("评星：过关 1★；用时达标 +1★；集齐晶石 +1★。", 426, ry + 8);
 
         drawButton(g2, rulesButton(), rulesFromMenu ? "返回主菜单 (Enter)" : "开始游戏 (Enter)", GREEN);
     }
@@ -2469,13 +2567,13 @@ public final class GameScreen extends JPanel {
                                     String name, String text) {
         g2.setFont(F_BUTTON);
         g2.setColor(WHITE);
-        g2.drawString(name, x, yTop + 14);
-        int y = yTop + 32;
+        g2.drawString(name, x, yTop + 12);
+        int y = yTop + 29;
         g2.setFont(F_BODY);
         g2.setColor(new Color(0xC9D8E8));
         for (String line : wrap(g2, text, width)) {
             g2.drawString(line, x, y);
-            y += 18;
+            y += 17;
         }
         return y + 3;
     }
@@ -3061,7 +3159,7 @@ public final class GameScreen extends JPanel {
             drawCentered(g2, notice, 400, 392);
         }
         Rectangle[] bs = coopFailButtons();
-        drawButton(g2, bs[0], "重试本关 (Enter)", GREEN);
+        drawButton(g2, bs[0], "重试本关 (Enter/R)", GREEN);
         drawButton(g2, bs[1], "返回选关 (Esc)", MUTED);
     }
 
@@ -3131,7 +3229,10 @@ public final class GameScreen extends JPanel {
                     g2.fillRect(cx - 42 + k * 28, r.y + 10, 28, 4);
                 }
             }
-            g2.setFont(F_SMALL);
+            // 4 关起卡片会收窄，文字同步缩一号，避免贴边
+            Font cardSmall = r.width < 190 ? F_SMALL.deriveFont(11f) : F_SMALL;
+            Font cardBody = r.width < 190 ? F_BODY.deriveFont(11f) : F_BODY;
+            g2.setFont(cardSmall);
             g2.setColor(unlocked ? MUTED : new Color(0x5B7086));
             drawCentered(g2, "第 " + n + " 关 · " + scene.name(), cx, r.y + 30);
             g2.setFont(F_CARD);
@@ -3144,14 +3245,14 @@ public final class GameScreen extends JPanel {
                 g2.setStroke(new BasicStroke(3f));
                 g2.drawArc(cx - 10, r.y + 54, 20, 26, 0, 180);
                 g2.setStroke(new BasicStroke(1f));
-                g2.setFont(F_BODY);
+                g2.setFont(cardBody);
                 g2.setColor(new Color(0x7E93A8));
                 drawCentered(g2, "未解锁", cx, r.y + 112);
                 drawCentered(g2, "先通过第 " + (n - 1) + " 关", cx, r.y + 130);
                 continue;
             }
             drawStars(g2, cx, r.y + 80, exploreProgress.starsOf(n), ExploreCatalog.STARS_PER_LEVEL, 18);
-            g2.setFont(F_SMALL);
+            g2.setFont(cardSmall);
             if (exploreProgress.isCleared(n)) {
                 g2.setColor(WHITE);
                 drawCentered(g2, "最佳 " + GameRenderer.oneDecimal(exploreProgress.bestTimeOf(n))
@@ -3186,7 +3287,7 @@ public final class GameScreen extends JPanel {
         g2.setFont(F_SMALL);
         g2.setColor(ACCENT);
         drawCentered(g2, "第 " + sel + " 关「" + selLevel.name() + "」 · " + selScene.name()
-                + " · " + selLevel.worldWidth() + "px（" + (selLevel.worldWidth() / 800) + " 屏）"
+                + " · " + selLevel.worldWidth() + "px（" + selLevel.rooms().size() + " 个区域）"
                 + " · 金币 " + selLevel.coins().size() + " · 晶石 " + selLevel.pearls().size()
                 + " · 检查点 " + selLevel.checkpoints().size() + " · 敌人 " + totalEnemies(selLevel)
                 + (selLevel.walls().isEmpty() ? "" : " · 藤蔓墙 " + selLevel.walls().size())
@@ -3322,7 +3423,7 @@ public final class GameScreen extends JPanel {
         g2.setFont(F_BODY);
         g2.setColor(WHITE);
         drawCentered(g2, "用时 " + GameRenderer.oneDecimal(exploreTimeSec) + " 秒    金币 "
-                + exploreCoinsCollected + " / " + exploreCoinsTotal + "    晶石 "
+                + exploreCoinsCollected + " / " + exploreCoinsTotal + "（已入账）    晶石 "
                 + explorePearlsCollected + " / " + explorePearlsTotal, 400, 322);
         g2.setFont(F_SMALL);
         g2.setColor(MUTED);
@@ -3344,7 +3445,7 @@ public final class GameScreen extends JPanel {
             drawCentered(g2, notice, 400, 394);
         }
         Rectangle[] bs = exploreClearButtons();
-        drawButton(g2, bs[0], exploreNextLevel > 0 ? "下一关 (Enter)" : "再玩一次 (Enter)", GREEN);
+        drawButton(g2, bs[0], exploreNextLevel > 0 ? "下一关 (Enter/R)" : "再玩一次 (Enter/R)", GREEN);
         drawButton(g2, bs[1], "返回选关页 (Esc)", MUTED);
     }
 
@@ -3362,7 +3463,7 @@ public final class GameScreen extends JPanel {
         drawCentered(g2, "3 颗爱心已用完，本关未通过（不计进度）", 400, 264);
         g2.setFont(F_SMALL);
         g2.setColor(MUTED);
-        drawCentered(g2, "已拾金币：" + exploreCoinsCollected + " / " + exploreCoinsTotal
+        drawCentered(g2, "已拾金币：" + exploreCoinsCollected + " / " + exploreCoinsTotal + "（已入账）"
                 + "    晶石：" + explorePearlsCollected + " / " + explorePearlsTotal
                 + "    用时：" + GameRenderer.oneDecimal(exploreTimeSec) + " 秒", 400, 294);
         g2.setColor(new Color(0xFFD24A));
@@ -3375,7 +3476,7 @@ public final class GameScreen extends JPanel {
             drawCentered(g2, notice, 400, 392);
         }
         Rectangle[] bs = exploreFailButtons();
-        drawButton(g2, bs[0], exploreRetryCheckpoint >= 0 ? "从检查点重试 (Enter)" : "重新挑战 (Enter)", GREEN);
+        drawButton(g2, bs[0], "重试本关 (Enter/R)", GREEN);
         drawButton(g2, bs[1], "返回选关页 (Esc)", MUTED);
     }
 
@@ -3430,7 +3531,7 @@ public final class GameScreen extends JPanel {
             drawCentered(g2, "历史最佳：" + best, 400, y);
         }
         Rectangle[] bs = resultButtons();
-        drawButton(g2, bs[0], "再来一局 (Enter)", ACCENT);
+        drawButton(g2, bs[0], "再来一局 (Enter/R)", ACCENT);
         drawButton(g2, bs[1], "返回主菜单 (Esc)", MUTED);
     }
 
@@ -3531,6 +3632,13 @@ public final class GameScreen extends JPanel {
                 mutedNow ? "已静音 (N)" : "静音 (N)"
         };
         Color[] colors = {MUTED, ACCENT, MUTED, new Color(0x7FD4FF), mutedNow ? RED : MUTED};
+        if (n == 0) {
+            // 空歌单：与曲目相关的三个按钮置灰（循环 / 静音与曲目无关，仍可用）
+            Color disabled = new Color(0x4E6072);
+            colors[0] = disabled;
+            colors[1] = disabled;
+            colors[2] = disabled;
+        }
         for (int i = 0; i < bs.length; i++) {
             drawButton(g2, bs[i], labels[i], colors[i]);
         }

@@ -270,7 +270,8 @@ class ExploreProgressStoreTest {
         assertTrue(store.save(p.recordClear(1, 1, 21.9, 10, 1) ? p : p));
         ExploreProgress loaded = store.loadOrFresh();
         assertTrue(loaded.isCleared(1));
-        assertEquals(1, loaded.starsOf(1));
+        // 21.9 秒 ≤ 标准 22.0：星级按历史最佳推导会补上时间星（C4 前置：逐项 √ 与星星一致）
+        assertEquals(2, loaded.starsOf(1));
         assertEquals(21.9, loaded.bestTimeOf(1));
         assertEquals(10, loaded.bestCoinsOf(1));
         assertEquals(1, loaded.bestPearlsOf(1));
@@ -289,6 +290,22 @@ class ExploreProgressStoreTest {
         assertEquals(2, legacy.starsOf(1));
         assertEquals(7, legacy.bestCoinsOf(1));
         assertEquals(0, legacy.bestPearlsOf(1));
+    }
+
+    @Test
+    void starsFollowBestTimeAndPearlsAcrossRuns() {
+        ExploreProgress p = new ExploreProgress();
+        // 第一次：超时但集齐晶石 → 过关 1★ + 晶石 1★ = 2★
+        p.recordClear(1, 2, 25.0, 10, 3);
+        assertEquals(2, p.starsOf(1));
+        // 第二次：时间达标但本局只拿 1 颗晶石 → 合并历史最佳后三项都满足 → 3★
+        p.recordClear(1, 1, 20.0, 4, 1);
+        assertEquals(20.0, p.bestTimeOf(1));
+        assertEquals(3, p.bestPearlsOf(1));
+        assertEquals(3, p.starsOf(1));
+        // 再打一局更差的成绩不会掉星
+        p.recordClear(1, 1, 40.0, 1, 0);
+        assertEquals(3, p.starsOf(1));
     }
 
     @Test
