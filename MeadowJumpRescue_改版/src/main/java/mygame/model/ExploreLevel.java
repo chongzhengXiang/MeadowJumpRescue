@@ -10,12 +10,55 @@ import java.util.List;
  * <p>数据全部使用全图坐标（左上角为原点，x 向右、y 向下，高度恒为 {@link GameConfig#WORLD_HEIGHT}）。
  * 关卡由「区段（Section）」拼成：玩家中心 x 第一次越过区段的 {@code startX} 时，该区段里的敌人
  * 按给定落点一次性生成（带 0.6s 预警）。检查点按 x 升序排列，玩家碰到即激活为最近重生点。</p>
+ *
+ * <p>轻量探索元素（A 阶段）：{@link #pearls()} 是藏在支线高台上的晶石；{@link #keys()} 与
+ * {@link #gates()} 一一对应（下标相同），拿到钥匙即打开对应的藤蔓闸门，未持钥匙时闸门横向阻挡玩家。</p>
+ *
+ * <p>C2 新机制：{@link #walls()} 是可破坏藤蔓墙——未破坏时同样横向阻挡玩家，任何武器命中
+ * {@link BreakWall#hp()} 次后破开（不写存档、本局内保持破坏）。</p>
  */
 public final class ExploreLevel {
 
     /** 终点旗包围盒尺寸（40×64，底边贴地时 y = 540 - 64 = 476）。 */
     public static final int GOAL_WIDTH = 40;
     public static final int GOAL_HEIGHT = 64;
+    /** 晶石拾取盒边长。 */
+    public static final int PEARL_SIZE = 20;
+    /** 钥匙拾取盒尺寸（宽×高）。 */
+    public static final int KEY_WIDTH = 20;
+    public static final int KEY_HEIGHT = 28;
+    /** 旧构造（未显式给房间划分）默认的单块房间名。 */
+    private static final String DEFAULT_ROOM_NAME = "全程";
+
+    /** 钥匙落点（左上角坐标，拾取盒尺寸见 {@link #KEY_WIDTH} / {@link #KEY_HEIGHT}）。 */
+    public record KeySpot(int x, int y) {
+    }
+
+    /** 藤蔓闸门阻挡矩形：未持对应钥匙时玩家不能横向穿过。 */
+    public record KeyGate(int x, int y, int width, int height) {
+        public KeyGate {
+            if (width <= 0 || height <= 0) {
+                throw new IllegalArgumentException("gate size must be positive: " + width + "x" + height);
+            }
+        }
+    }
+
+    /** 可破坏藤蔓墙（C2）：阻挡矩形 + 需要被武器命中的次数（hp，1~9）。 */
+    public record BreakWall(int x, int y, int width, int height, int hp) {
+        /** hp 下限。 */
+        public static final int MIN_HP = 1;
+        /** hp 上限。 */
+        public static final int MAX_HP = 9;
+
+        public BreakWall {
+            if (width <= 0 || height <= 0) {
+                throw new IllegalArgumentException("wall size must be positive: " + width + "x" + height);
+            }
+            if (hp < MIN_HP || hp > MAX_HP) {
+                throw new IllegalArgumentException("wall hp out of range " + MIN_HP + ".." + MAX_HP + ": " + hp);
+            }
+        }
+    }
 
     /** 一个敌人的固定出生落点：种类、左上角坐标 (x, y)、初始朝向（-1 左 / 1 右）。 */
     public record EnemySpawn(EnemyKind kind, int x, int y, int direction) {
@@ -43,6 +86,28 @@ public final class ExploreLevel {
     public record CoinSpot(int x, int y) {
     }
 
+    /**
+     * 房间块（路线 1 房间块式迷雾）：整高（y 0..600）的纵向区域，x / width 以
+     * {@link ExploreFog#CELL} 对齐，首尾相接铺满 {@code [0, worldWidth)}。
+     * 玩家走进某块即整块点亮为已探索；不做非整高不规则房间（留给路线 2）。
+     */
+    public record Room(int x, int width, String name) {
+        public Room {
+            if (name == null || name.isBlank()) {
+                throw new IllegalArgumentException("room name must not be blank");
+            }
+            if (x < 0) {
+                throw new IllegalArgumentException("room x must be >= 0: " + x);
+            }
+            if (width <= 0) {
+                throw new IllegalArgumentException("room width must be > 0: " + width);
+            }
+            if (x % ExploreFog.CELL != 0) {
+                throw new IllegalArgumentException("room x must align to " + ExploreFog.CELL + ": " + x);
+            }
+        }
+    }
+
     private final int id;
     private final String name;
     private final int worldWidth;
@@ -54,9 +119,13 @@ public final class ExploreLevel {
     private final List<Section> sections;
     private final List<CoinSpot> coins;
     private final List<CoinSpot> pearls;
+    private final List<KeySpot> keys;
+    private final List<KeyGate> gates;
+    private final List<BreakWall> walls;
     private final int goalX;
     private final int goalY;
     private final double parTimeSec;
+    private final List<Room> rooms;
 
     /**
      * @param id           关卡编号（≥ 1）
@@ -69,7 +138,7 @@ public final class ExploreLevel {
      * @param checkpoints  检查点列表（按 x 升序；构造时会自动排序）
      * @param sections     刷怪区段列表
      * @param coins        金币落点
-     * @param pearls       晶石落点（首版仅占位，可空）
+     * @param pearls       晶石落点（支线高台上的可选收集品，可空）
      * @param goalX        终点旗左上角 x
      * @param goalY        终点旗左上角 y
      * @param parTimeSec   参考用时（秒，用于后续评价）
@@ -82,6 +151,67 @@ public final class ExploreLevel {
                         List<CoinSpot> coins,
                         List<CoinSpot> pearls,
                         int goalX, int goalY, double parTimeSec) {
+        this(id, name, worldWidth, themeIndex, spawnX, spawnY, platforms, checkpoints, sections,
+                coins, pearls, goalX, goalY, parTimeSec, List.of(), List.of());
+    }
+
+    /**
+     * 完整构造：额外带钥匙与藤蔓闸门（一一对应，数量必须相同）。
+     *
+     * @param keys  钥匙落点（下标 i 的钥匙打开下标 i 的闸门）
+     * @param gates 藤蔓闸门阻挡矩形
+     */
+    public ExploreLevel(int id, String name, int worldWidth, int themeIndex,
+                        int spawnX, int spawnY,
+                        List<GameConfig.Platform> platforms,
+                        List<Checkpoint> checkpoints,
+                        List<Section> sections,
+                        List<CoinSpot> coins,
+                        List<CoinSpot> pearls,
+                        int goalX, int goalY, double parTimeSec,
+                        List<KeySpot> keys, List<KeyGate> gates) {
+        this(id, name, worldWidth, themeIndex, spawnX, spawnY, platforms, checkpoints, sections,
+                coins, pearls, goalX, goalY, parTimeSec, keys, gates,
+                List.of(new Room(0, worldWidth, DEFAULT_ROOM_NAME)));
+    }
+
+    /**
+     * 最全构造（C2 前）：在钥匙 / 闸门之外再指定房间块划分（路线 1 房间块式迷雾）。
+     *
+     * @param rooms 房间块列表（整高、x / width 对齐 {@link ExploreFog#CELL}，排序后必须从 x=0
+     *              首尾相接铺满 {@code [0, worldWidth)}；传空或覆盖不全直接抛异常）
+     */
+    public ExploreLevel(int id, String name, int worldWidth, int themeIndex,
+                        int spawnX, int spawnY,
+                        List<GameConfig.Platform> platforms,
+                        List<Checkpoint> checkpoints,
+                        List<Section> sections,
+                        List<CoinSpot> coins,
+                        List<CoinSpot> pearls,
+                        int goalX, int goalY, double parTimeSec,
+                        List<KeySpot> keys, List<KeyGate> gates,
+                        List<Room> rooms) {
+        this(id, name, worldWidth, themeIndex, spawnX, spawnY, platforms, checkpoints, sections,
+                coins, pearls, goalX, goalY, parTimeSec, keys, gates, rooms, List.of());
+    }
+
+    /**
+     * 最全构造（C2 起）：在钥匙 / 闸门、房间块之外再指定可破坏藤蔓墙。
+     *
+     * @param rooms 房间块列表（整高、x / width 对齐 {@link ExploreFog#CELL}，排序后必须从 x=0
+     *              首尾相接铺满 {@code [0, worldWidth)}；传空或覆盖不全直接抛异常）
+     * @param walls 可破坏藤蔓墙列表（可空；每面墙 hp 1~9、矩形在世界内）
+     */
+    public ExploreLevel(int id, String name, int worldWidth, int themeIndex,
+                        int spawnX, int spawnY,
+                        List<GameConfig.Platform> platforms,
+                        List<Checkpoint> checkpoints,
+                        List<Section> sections,
+                        List<CoinSpot> coins,
+                        List<CoinSpot> pearls,
+                        int goalX, int goalY, double parTimeSec,
+                        List<KeySpot> keys, List<KeyGate> gates,
+                        List<Room> rooms, List<BreakWall> walls) {
         if (id < 1) {
             throw new IllegalArgumentException("explore level id must be >= 1: " + id);
         }
@@ -94,8 +224,37 @@ public final class ExploreLevel {
         if (platforms == null) {
             throw new IllegalArgumentException("platforms must not be null");
         }
-        if (checkpoints == null || sections == null || coins == null || pearls == null) {
+        if (checkpoints == null || sections == null || coins == null || pearls == null
+                || keys == null || gates == null || rooms == null || walls == null) {
             throw new IllegalArgumentException("explore level lists must not be null");
+        }
+        if (keys.size() != gates.size()) {
+            throw new IllegalArgumentException("keys and gates must be paired one-to-one: keys="
+                    + keys.size() + " gates=" + gates.size());
+        }
+        if (rooms.isEmpty()) {
+            throw new IllegalArgumentException("rooms must not be empty");
+        }
+        List<Room> sortedRooms = new ArrayList<>(rooms);
+        sortedRooms.sort(Comparator.comparingInt(Room::x));
+        int roomCursor = 0;
+        for (Room room : sortedRooms) {
+            if (room.x() + room.width() > worldWidth) {
+                throw new IllegalArgumentException("room out of world bounds: " + room);
+            }
+            if (room.width() % ExploreFog.CELL != 0 && room.x() + room.width() != worldWidth) {
+                throw new IllegalArgumentException("room width must align to " + ExploreFog.CELL
+                        + " unless its right edge is worldWidth: " + room);
+            }
+            if (room.x() != roomCursor) {
+                throw new IllegalArgumentException("rooms must start at 0 and be contiguous: expect x="
+                        + roomCursor + " but got " + room.x() + " (" + room.name() + ")");
+            }
+            roomCursor = room.x() + room.width();
+        }
+        if (roomCursor != worldWidth) {
+            throw new IllegalArgumentException("rooms must cover worldWidth " + worldWidth
+                    + " but end at " + roomCursor);
         }
         if (goalX < 0 || goalX + GOAL_WIDTH > worldWidth || goalY < 0 || goalY + GOAL_HEIGHT > GameConfig.WORLD_HEIGHT) {
             throw new IllegalArgumentException("goal out of world bounds: " + goalX + "," + goalY);
@@ -133,6 +292,28 @@ public final class ExploreLevel {
                 throw new IllegalArgumentException("coin out of world bounds: " + c);
             }
         }
+        for (CoinSpot p : pearls) {
+            if (p.x() < 0 || p.x() + PEARL_SIZE > worldWidth || p.y() < 0 || p.y() + PEARL_SIZE > GameConfig.WORLD_HEIGHT) {
+                throw new IllegalArgumentException("pearl out of world bounds: " + p);
+            }
+        }
+        for (KeySpot k : keys) {
+            if (k.x() < 0 || k.x() + KEY_WIDTH > worldWidth || k.y() < 0 || k.y() + KEY_HEIGHT > GameConfig.WORLD_HEIGHT) {
+                throw new IllegalArgumentException("key out of world bounds: " + k);
+            }
+        }
+        for (KeyGate gt : gates) {
+            if (gt.x() < 0 || gt.x() + gt.width() > worldWidth
+                    || gt.y() < 0 || gt.y() + gt.height() > GameConfig.WORLD_HEIGHT) {
+                throw new IllegalArgumentException("gate out of world bounds: " + gt);
+            }
+        }
+        for (BreakWall w : walls) {
+            if (w.x() < 0 || w.x() + w.width() > worldWidth
+                    || w.y() < 0 || w.y() + w.height() > GameConfig.WORLD_HEIGHT) {
+                throw new IllegalArgumentException("wall out of world bounds: " + w);
+            }
+        }
         this.id = id;
         this.name = name;
         this.worldWidth = worldWidth;
@@ -144,9 +325,13 @@ public final class ExploreLevel {
         this.sections = List.copyOf(sections);
         this.coins = List.copyOf(coins);
         this.pearls = List.copyOf(pearls);
+        this.keys = List.copyOf(keys);
+        this.gates = List.copyOf(gates);
+        this.walls = List.copyOf(walls);
         this.goalX = goalX;
         this.goalY = goalY;
         this.parTimeSec = parTimeSec;
+        this.rooms = List.copyOf(sortedRooms);
     }
 
     public int id() {
@@ -193,6 +378,21 @@ public final class ExploreLevel {
         return pearls;
     }
 
+    /** 钥匙落点（下标 i 的钥匙打开下标 i 的闸门）。 */
+    public List<KeySpot> keys() {
+        return keys;
+    }
+
+    /** 藤蔓闸门阻挡矩形（下标 i 由下标 i 的钥匙开启）。 */
+    public List<KeyGate> gates() {
+        return gates;
+    }
+
+    /** 可破坏藤蔓墙（C2；未破坏时横向阻挡玩家，武器命中 hp 次破开）。 */
+    public List<BreakWall> walls() {
+        return walls;
+    }
+
     public int goalX() {
         return goalX;
     }
@@ -203,5 +403,10 @@ public final class ExploreLevel {
 
     public double parTimeSec() {
         return parTimeSec;
+    }
+
+    /** 房间块列表（按 x 升序、首尾相接铺满世界；未显式划分时是单块 {@code [0, worldWidth)}「全程」）。 */
+    public List<Room> rooms() {
+        return rooms;
     }
 }

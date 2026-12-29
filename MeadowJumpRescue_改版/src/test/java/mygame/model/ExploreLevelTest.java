@@ -3,6 +3,7 @@ package mygame.model;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -18,7 +19,7 @@ class ExploreLevelTest {
 
     @Test
     void levelOneIsValidWideLevel() {
-        assertEquals(1, ExploreCatalog.LEVEL_COUNT);
+        assertEquals(2, ExploreCatalog.LEVEL_COUNT);
         ExploreLevel level = ExploreCatalog.level(1);
         assertEquals(1, level.id());
         assertFalse(level.name().isBlank());
@@ -28,7 +29,11 @@ class ExploreLevelTest {
         assertFalse(level.checkpoints().isEmpty(), "A 阶段要求首关带检查点");
         assertFalse(level.sections().isEmpty());
         assertFalse(level.coins().isEmpty());
-        assertEquals(40.0, level.parTimeSec());
+        // C1 评价：第 1 关三星线改为 22.0 秒（原 A 阶段占位 40.0 秒）
+        assertEquals(22.0, level.parTimeSec());
+        assertEquals(3, ExploreCatalog.STARS_PER_LEVEL);
+        assertEquals(6, ExploreCatalog.MAX_STARS, "C2 两关 × 每关 3★");
+        assertTrue(level.walls().isEmpty(), "第 1 关沿用钥匙闸门，没有可破坏藤蔓墙");
         // 出生点在左侧且在世界内
         assertTrue(level.spawnX() >= 0 && level.spawnX() + Player.WIDTH <= level.worldWidth());
         assertEquals(GameConfig.GROUND_TOP, level.spawnY() + Player.HEIGHT, "出生点应站在地面上");
@@ -60,38 +65,40 @@ class ExploreLevelTest {
 
     @Test
     void platformsStayInBoundsAndAreReachableByJumpChains() {
-        ExploreLevel level = ExploreCatalog.level(1);
-        List<GameConfig.Platform> platforms = level.platforms();
-        for (GameConfig.Platform p : platforms) {
-            assertTrue(p.x() >= 0 && p.x() + p.width() <= level.worldWidth(), "平台不能越出世界: " + p);
-            assertTrue(p.y() >= 0 && p.y() + p.height() <= GameConfig.WORLD_HEIGHT, "平台不能越出世界: " + p);
-        }
-        // 从地面做可达性 BFS：能从已到达的支撑面（地面或可达平台）跳到 / 落到该平台才算可达
-        boolean[] reached = new boolean[platforms.size()];
-        boolean progress = true;
-        while (progress) {
-            progress = false;
-            for (int i = 0; i < platforms.size(); i++) {
-                if (reached[i]) {
-                    continue;
-                }
-                GameConfig.Platform p = platforms.get(i);
-                if (canReach(GameConfig.GROUND_TOP, 0, level.worldWidth(), p)) {
-                    reached[i] = true;
-                    progress = true;
-                    continue;
-                }
-                for (int j = 0; j < platforms.size() && !reached[i]; j++) {
-                    if (reached[j] && canReach(platforms.get(j).y(), platforms.get(j).x(),
-                            platforms.get(j).width(), p)) {
+        for (int n = 1; n <= ExploreCatalog.LEVEL_COUNT; n++) {
+            ExploreLevel level = ExploreCatalog.level(n);
+            List<GameConfig.Platform> platforms = level.platforms();
+            for (GameConfig.Platform p : platforms) {
+                assertTrue(p.x() >= 0 && p.x() + p.width() <= level.worldWidth(), "平台不能越出世界: " + p);
+                assertTrue(p.y() >= 0 && p.y() + p.height() <= GameConfig.WORLD_HEIGHT, "平台不能越出世界: " + p);
+            }
+            // 从地面做可达性 BFS：能从已到达的支撑面（地面或可达平台）跳到 / 落到该平台才算可达
+            boolean[] reached = new boolean[platforms.size()];
+            boolean progress = true;
+            while (progress) {
+                progress = false;
+                for (int i = 0; i < platforms.size(); i++) {
+                    if (reached[i]) {
+                        continue;
+                    }
+                    GameConfig.Platform p = platforms.get(i);
+                    if (canReach(GameConfig.GROUND_TOP, 0, level.worldWidth(), p)) {
                         reached[i] = true;
                         progress = true;
+                        continue;
+                    }
+                    for (int j = 0; j < platforms.size() && !reached[i]; j++) {
+                        if (reached[j] && canReach(platforms.get(j).y(), platforms.get(j).x(),
+                                platforms.get(j).width(), p)) {
+                            reached[i] = true;
+                            progress = true;
+                        }
                     }
                 }
             }
-        }
-        for (int i = 0; i < platforms.size(); i++) {
-            assertTrue(reached[i], "平台无法从地面或其它可达平台跳达: " + platforms.get(i));
+            for (int i = 0; i < platforms.size(); i++) {
+                assertTrue(reached[i], "第 " + n + " 关平台无法从地面或其它可达平台跳达: " + platforms.get(i));
+            }
         }
     }
 
@@ -110,46 +117,378 @@ class ExploreLevelTest {
 
     @Test
     void coinsStayInBoundsAndSitOnWalkableTops() {
-        ExploreLevel level = ExploreCatalog.level(1);
-        for (ExploreLevel.CoinSpot c : level.coins()) {
-            assertTrue(c.x() >= 0 && c.x() + Coin.SIZE <= level.worldWidth(), "金币越界: " + c);
-            assertTrue(c.y() >= 0 && c.y() + Coin.SIZE <= GameConfig.GROUND_TOP, "金币不应埋进地面: " + c);
-            int bottom = c.y() + Coin.SIZE;
-            boolean onSurface = bottom == GameConfig.GROUND_TOP;
-            for (GameConfig.Platform p : level.platforms()) {
-                boolean overX = c.x() + Coin.SIZE > p.x() && c.x() < p.x() + p.width();
-                if (overX && bottom == p.y()) {
-                    onSurface = true;
-                    break;
+        for (int n = 1; n <= ExploreCatalog.LEVEL_COUNT; n++) {
+            ExploreLevel level = ExploreCatalog.level(n);
+            for (ExploreLevel.CoinSpot c : level.coins()) {
+                assertTrue(c.x() >= 0 && c.x() + Coin.SIZE <= level.worldWidth(), "金币越界: " + c);
+                assertTrue(c.y() >= 0 && c.y() + Coin.SIZE <= GameConfig.GROUND_TOP, "金币不应埋进地面: " + c);
+                int bottom = c.y() + Coin.SIZE;
+                boolean onSurface = bottom == GameConfig.GROUND_TOP;
+                for (GameConfig.Platform p : level.platforms()) {
+                    boolean overX = c.x() + Coin.SIZE > p.x() && c.x() < p.x() + p.width();
+                    if (overX && bottom == p.y()) {
+                        onSurface = true;
+                        break;
+                    }
                 }
+                assertTrue(onSurface, "第 " + n + " 关金币应落在某块平台顶或地面上: " + c);
             }
-            assertTrue(onSurface, "金币应落在某块平台顶或地面上: " + c);
         }
     }
 
     @Test
     void sectionsAreOrderedAndSpawnsAreValid() {
-        ExploreLevel level = ExploreCatalog.level(1);
-        List<ExploreLevel.Section> sections = level.sections();
-        int prevStart = -1;
-        for (ExploreLevel.Section sec : sections) {
-            assertTrue(sec.startX() > prevStart, "区段 startX 应严格递增");
-            prevStart = sec.startX();
-            assertTrue(!sec.spawns().isEmpty(), "区段不应为空");
-            for (ExploreLevel.EnemySpawn sp : sec.spawns()) {
-                assertNotNull(sp.kind());
-                assertTrue(sp.x() >= 0 && sp.x() < level.worldWidth(), "敌人出生点越界: " + sp);
-                assertTrue(sp.direction() == -1 || sp.direction() == 1);
-                if (sp.kind() == EnemyKind.BAT) {
-                    assertTrue(sp.y() >= GameConfig.BAT_BAND_TOP - 10
-                                    && sp.y() + Bat.HEIGHT <= GameConfig.BAT_BAND_BOTTOM + 10,
-                            "蝙蝠落点应在可及飞行带内: " + sp);
-                } else {
-                    assertTrue(sp.y() + enemyHeight(sp.kind()) <= GameConfig.GROUND_TOP,
-                            "地面敌人不能出生在地面以下: " + sp);
+        for (int n = 1; n <= ExploreCatalog.LEVEL_COUNT; n++) {
+            ExploreLevel level = ExploreCatalog.level(n);
+            List<ExploreLevel.Section> sections = level.sections();
+            int prevStart = -1;
+            for (ExploreLevel.Section sec : sections) {
+                assertTrue(sec.startX() > prevStart, "区段 startX 应严格递增");
+                prevStart = sec.startX();
+                assertTrue(!sec.spawns().isEmpty(), "区段不应为空");
+                for (ExploreLevel.EnemySpawn sp : sec.spawns()) {
+                    assertNotNull(sp.kind());
+                    assertTrue(sp.x() >= 0 && sp.x() < level.worldWidth(), "敌人出生点越界: " + sp);
+                    assertTrue(sp.direction() == -1 || sp.direction() == 1);
+                    if (sp.kind() == EnemyKind.BAT) {
+                        assertTrue(sp.y() >= GameConfig.BAT_BAND_TOP - 10
+                                        && sp.y() + Bat.HEIGHT <= GameConfig.BAT_BAND_BOTTOM + 10,
+                                "蝙蝠落点应在可及飞行带内: " + sp);
+                    } else {
+                        assertTrue(sp.y() + enemyHeight(sp.kind()) <= GameConfig.GROUND_TOP,
+                                "地面敌人不能出生在地面以下: " + sp);
+                    }
                 }
             }
         }
+    }
+
+    @Test
+    void levelOneHasLightExplorationElements() {
+        ExploreLevel level = ExploreCatalog.level(1);
+        // 3 颗晶石：悬浮在平台上方、玩家原地起跳够得到（底部与平台顶的高差 ≤ 跳跃高度）
+        assertEquals(3, level.pearls().size());
+        for (ExploreLevel.CoinSpot pearl : level.pearls()) {
+            int bottom = pearl.y() + ExploreLevel.PEARL_SIZE;
+            boolean overPlatform = false;
+            for (GameConfig.Platform p : level.platforms()) {
+                boolean horizontallyOver = pearl.x() + ExploreLevel.PEARL_SIZE > p.x()
+                        && pearl.x() < p.x() + p.width();
+                if (horizontallyOver && p.y() - bottom >= 0 && p.y() - bottom <= JUMP_PEAK) {
+                    overPlatform = true;
+                }
+            }
+            assertTrue(overPlatform, "晶石应悬浮在可达平台上方（≤" + JUMP_PEAK + "px）: " + pearl);
+        }
+        // 1 把钥匙 + 1 道闸门，配对且钥匙在闸门左侧、更高处（支线）
+        assertEquals(1, level.keys().size());
+        assertEquals(1, level.gates().size());
+        ExploreLevel.KeySpot key = level.keys().get(0);
+        ExploreLevel.KeyGate gate = level.gates().get(0);
+        assertTrue(key.x() + ExploreLevel.KEY_WIDTH < gate.x(), "钥匙应在闸门左侧");
+        assertTrue(key.y() + ExploreLevel.KEY_HEIGHT < gate.y() + gate.height() - 60, "钥匙应在高台上（不在闸门同一高度层）");
+        boolean keyOnPlatform = false;
+        for (GameConfig.Platform p : level.platforms()) {
+            if (p.y() == key.y() + ExploreLevel.KEY_HEIGHT
+                    && key.x() + ExploreLevel.KEY_WIDTH > p.x() && key.x() < p.x() + p.width()) {
+                keyOnPlatform = true;
+            }
+        }
+        assertTrue(keyOnPlatform, "钥匙应放在某块平台顶上");
+        // 闸门横跨主线、底边贴地，高度远超跳跃上限（不可跳过）
+        assertEquals(GameConfig.GROUND_TOP, gate.y() + gate.height(), "闸门应立在地面上");
+        assertTrue(gate.height() > JUMP_PEAK + Player.HEIGHT + 100, "闸门应高到无法跳过");
+        Checkpoint cp = level.checkpoints().get(0);
+        assertTrue(gate.x() > cp.x() + cp.width(), "闸门应在检查点右侧");
+        assertTrue(gate.x() + gate.width() < level.goalX(), "闸门应在终点左侧");
+        // 钥匙和闸门都在玩家可达的世界范围内
+        assertTrue(key.x() >= 0 && key.x() + ExploreLevel.KEY_WIDTH <= level.worldWidth());
+        assertTrue(gate.x() >= 0 && gate.x() + gate.width() <= level.worldWidth());
+    }
+
+    @Test
+    void invalidCollectibleDataIsRejected() {
+        int ground = GameConfig.GROUND_TOP;
+        // 钥匙与闸门数量不一致
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new ExploreLevel(1, "x", 1600, 0, 60, ground - Player.HEIGHT,
+                        List.of(), List.of(), List.of(), List.of(), List.of(),
+                        1500, 0, 30.0,
+                        List.of(new ExploreLevel.KeySpot(100, ground - ExploreLevel.KEY_HEIGHT)),
+                        List.of()));
+        // 晶石越界
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new ExploreLevel(1, "x", 1600, 0, 60, ground - Player.HEIGHT,
+                        List.of(), List.of(), List.of(), List.of(),
+                        List.of(new ExploreLevel.CoinSpot(1590, 100)),
+                        1500, 0, 30.0));
+        // 钥匙越界
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new ExploreLevel(1, "x", 1600, 0, 60, ground - Player.HEIGHT,
+                        List.of(), List.of(), List.of(), List.of(), List.of(),
+                        1500, 0, 30.0,
+                        List.of(new ExploreLevel.KeySpot(1590, ground - ExploreLevel.KEY_HEIGHT)),
+                        List.of(new ExploreLevel.KeyGate(100, 300, 40, 240))));
+        // 闸门越界
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new ExploreLevel(1, "x", 1600, 0, 60, ground - Player.HEIGHT,
+                        List.of(), List.of(), List.of(), List.of(), List.of(),
+                        1500, 0, 30.0,
+                        List.of(new ExploreLevel.KeySpot(100, ground - ExploreLevel.KEY_HEIGHT)),
+                        List.of(new ExploreLevel.KeyGate(1580, 300, 40, 240))));
+    }
+
+    @Test
+    void levelOneHasThreeAlignedRoomsCoveringWorld() {
+        ExploreLevel level = ExploreCatalog.level(1);
+        List<ExploreLevel.Room> rooms = level.rooms();
+        assertEquals(3, rooms.size(), "第 1 关按 640/640/320 切成 3 个房间块");
+        int[] xs = {0, 640, 1280};
+        int[] widths = {640, 640, 320};
+        String[] names = {"林间入口", "藤蔓高台", "终点林地"};
+        int cursor = 0;
+        for (int i = 0; i < rooms.size(); i++) {
+            ExploreLevel.Room r = rooms.get(i);
+            assertEquals(xs[i], r.x(), "房间 " + i + " 左边界");
+            assertEquals(widths[i], r.width(), "房间 " + i + " 宽度");
+            assertEquals(names[i], r.name());
+            assertFalse(r.name().isBlank());
+            assertEquals(0, r.x() % ExploreFog.CELL, "房间左边界须对齐 160 格");
+            assertEquals(0, r.width() % ExploreFog.CELL, "房间宽度须对齐 160 格");
+            assertEquals(cursor, r.x(), "房间块必须首尾相接");
+            cursor = r.x() + r.width();
+        }
+        assertEquals(level.worldWidth(), cursor, "房间块须铺满整个世界宽度");
+        // 内容对齐：出生与两颗晶石在房 1，检查点 / 钥匙 / 闸门在房 2，终点与第 3 颗晶石在房 3
+        assertEquals(0, roomIndexOf(level, level.spawnX()));
+        assertEquals(0, roomIndexOf(level, level.pearls().get(0).x()));
+        assertEquals(0, roomIndexOf(level, level.pearls().get(1).x()));
+        assertEquals(1, roomIndexOf(level, level.checkpoints().get(0).x()));
+        assertEquals(1, roomIndexOf(level, level.keys().get(0).x()));
+        assertEquals(1, roomIndexOf(level, level.gates().get(0).x()));
+        assertEquals(2, roomIndexOf(level, level.goalX()));
+        assertEquals(2, roomIndexOf(level, level.pearls().get(2).x()));
+    }
+
+    @Test
+    void levelTwoIsValidWideLevel() {
+        ExploreLevel level = ExploreCatalog.level(2);
+        assertEquals(2, level.id());
+        assertEquals("萤沼藤径", level.name());
+        assertEquals(2560, level.worldWidth());
+        assertEquals(2, level.themeIndex(), "第 2 关主题为萤沼秘境（下标 2）");
+        assertEquals(40.0, level.parTimeSec());
+        assertEquals(GameConfig.GROUND_TOP, level.spawnY() + Player.HEIGHT, "出生点应站在地面上");
+        assertTrue(level.keys().isEmpty() && level.gates().isEmpty(), "第 2 关不设钥匙闸门");
+        assertEquals(2, level.checkpoints().size());
+        assertEquals(3, level.pearls().size());
+        assertEquals(16, level.coins().size());
+        assertEquals(2, level.walls().size());
+        int enemyCount = 0;
+        for (ExploreLevel.Section sec : level.sections()) {
+            enemyCount += sec.spawns().size();
+        }
+        assertEquals(8, enemyCount);
+        // 3 颗晶石都悬浮在可达平台上方（高差 ≤ JUMP_PEAK）
+        for (ExploreLevel.CoinSpot pearl : level.pearls()) {
+            int bottom = pearl.y() + ExploreLevel.PEARL_SIZE;
+            boolean overPlatform = false;
+            for (GameConfig.Platform p : level.platforms()) {
+                boolean horizontallyOver = pearl.x() + ExploreLevel.PEARL_SIZE > p.x()
+                        && pearl.x() < p.x() + p.width();
+                if (horizontallyOver && p.y() - bottom >= 0 && p.y() - bottom <= JUMP_PEAK) {
+                    overPlatform = true;
+                }
+            }
+            assertTrue(overPlatform, "第 2 关晶石应悬浮在可达平台上方（≤" + JUMP_PEAK + "px）: " + pearl);
+        }
+    }
+
+    @Test
+    void levelTwoHasFourAlignedRoomsCoveringWorld() {
+        ExploreLevel level = ExploreCatalog.level(2);
+        List<ExploreLevel.Room> rooms = level.rooms();
+        assertEquals(4, rooms.size(), "第 2 关按 640×4 切成 4 个房间块");
+        String[] names = {"苔荫入口", "倒木栈道", "藤墙深谷", "萤火圣坛"};
+        int cursor = 0;
+        for (int i = 0; i < rooms.size(); i++) {
+            ExploreLevel.Room r = rooms.get(i);
+            assertEquals(cursor, r.x(), "房间块必须首尾相接");
+            assertEquals(640, r.width(), "房间 " + i + " 宽度");
+            assertEquals(names[i], r.name());
+            assertEquals(0, r.x() % ExploreFog.CELL);
+            cursor = r.x() + r.width();
+        }
+        assertEquals(level.worldWidth(), cursor, "房间块须铺满整个世界宽度");
+        // 内容归属：房 1 出生+晶石 1；房 2 检查点 1；房 3 墙 1+检查点 2+晶石 2；房 4 墙 2+终点+晶石 3
+        assertEquals(0, roomIndexOf(level, level.spawnX()));
+        assertEquals(0, roomIndexOf(level, level.pearls().get(0).x()));
+        assertEquals(1, roomIndexOf(level, level.checkpoints().get(0).x()));
+        assertEquals(2, roomIndexOf(level, level.pearls().get(1).x()));
+        assertEquals(2, roomIndexOf(level, level.walls().get(0).x()));
+        assertEquals(2, roomIndexOf(level, level.checkpoints().get(1).x()));
+        assertEquals(3, roomIndexOf(level, level.walls().get(1).x()));
+        assertEquals(3, roomIndexOf(level, level.goalX()));
+        assertEquals(3, roomIndexOf(level, level.pearls().get(2).x()));
+    }
+
+    @Test
+    void levelTwoWallsBlockMainRouteAndNeedMultipleHits() {
+        ExploreLevel level = ExploreCatalog.level(2);
+        List<ExploreLevel.BreakWall> walls = level.walls();
+        ExploreLevel.BreakWall w1 = walls.get(0);
+        ExploreLevel.BreakWall w2 = walls.get(1);
+        assertEquals(2, w1.hp(), "墙 1 两击破开");
+        assertEquals(3, w2.hp(), "墙 2 三击破开");
+        assertTrue(w2.x() > w1.x(), "墙按 x 升序");
+        for (ExploreLevel.BreakWall w : walls) {
+            assertEquals(GameConfig.GROUND_TOP, w.y() + w.height(), "墙应立在地面上");
+            assertTrue(w.height() > JUMP_PEAK + Player.HEIGHT + 100, "墙应高到无法跳过: " + w);
+            for (GameConfig.Platform p : level.platforms()) {
+                assertTrue(p.y() > w.y() + JUMP_PEAK, "平台不应高到能翻越墙顶: " + p + " vs " + w);
+            }
+            for (Checkpoint cp : level.checkpoints()) {
+                assertFalse(w.x() < cp.x() + cp.width() && w.x() + w.width() > cp.x(), "墙不应压住检查点: " + w);
+            }
+            assertTrue(w.x() + w.width() < level.goalX(), "墙应在终点左侧");
+        }
+        Checkpoint cp1 = level.checkpoints().get(0);
+        Checkpoint cp2 = level.checkpoints().get(1);
+        assertEquals(700, cp1.x());
+        assertEquals(1800, cp2.x());
+        assertEquals(GameConfig.GROUND_TOP, cp1.y() + cp1.height());
+        assertEquals(GameConfig.GROUND_TOP, cp2.y() + cp2.height());
+        assertTrue(cp1.x() + cp1.width() < w1.x(), "墙 1 应在检查点 1 右侧");
+        assertTrue(w1.x() + w1.width() < cp2.x(), "墙 1 应在检查点 2 左侧");
+        assertTrue(cp2.x() + cp2.width() < w2.x(), "墙 2 应在检查点 2 右侧");
+        // 墙在主线地面路上（不悬空）：左右两侧地面连续
+        assertEquals(240, w1.y());
+        assertEquals(240, w2.y());
+    }
+
+    @Test
+    void invalidWallDataIsRejected() {
+        int ground = GameConfig.GROUND_TOP;
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel.BreakWall(0, 0, 0, 100, 2));
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel.BreakWall(0, 0, 40, 0, 2));
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel.BreakWall(0, 0, 40, 100, 0));
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel.BreakWall(0, 0, 40, 100, 10));
+        // 墙越界（右缘超出 1600 / 底边超出 600）
+        assertThrows(IllegalArgumentException.class,
+                () -> buildWithWall(new ExploreLevel.BreakWall(1580, 240, 48, 300, 2)));
+        assertThrows(IllegalArgumentException.class,
+                () -> buildWithWall(new ExploreLevel.BreakWall(100, 400, 40, 300, 2)));
+        // 合法墙可构造
+        ExploreLevel ok = buildWithWall(new ExploreLevel.BreakWall(100, 240, 48, 300, 2));
+        assertEquals(1, ok.walls().size());
+        // null walls 列表拒
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel(1, "x", 1600, 0,
+                60, ground - Player.HEIGHT, List.of(), List.of(), List.of(), List.of(), List.of(),
+                1500, 0, 30.0, List.of(), List.of(),
+                List.of(new ExploreLevel.Room(0, 1600, "全程")), null));
+    }
+
+    private static ExploreLevel buildWithWall(ExploreLevel.BreakWall wall) {
+        int ground = GameConfig.GROUND_TOP;
+        return new ExploreLevel(1, "x", 1600, 0, 60, ground - Player.HEIGHT,
+                List.of(), List.of(), List.of(), List.of(), List.of(), 1500, 0, 30.0,
+                List.of(), List.of(), List.of(new ExploreLevel.Room(0, 1600, "全程")),
+                List.of(wall));
+    }
+
+    @Test
+    void defaultConstructorsUseSingleWholeRoom() {
+        int ground = GameConfig.GROUND_TOP;
+        // 旧 14 参构造（不带钥匙 / 闸门）
+        ExploreLevel legacy = new ExploreLevel(1, "旧构造", 1600, 0,
+                60, ground - Player.HEIGHT,
+                List.of(), List.of(), List.of(), List.of(), List.of(), 1500, 0, 30.0);
+        assertEquals(List.of(new ExploreLevel.Room(0, 1600, "全程")), legacy.rooms());
+        // 15 参构造（带钥匙 / 闸门）
+        ExploreLevel legacyKeys = new ExploreLevel(1, "旧构造", 1600, 0,
+                60, ground - Player.HEIGHT,
+                List.of(), List.of(), List.of(), List.of(), List.of(),
+                1500, 0, 30.0, List.of(), List.of());
+        assertEquals(List.of(new ExploreLevel.Room(0, 1600, "全程")), legacyKeys.rooms());
+        assertTrue(legacyKeys.walls().isEmpty(), "旧 17 参构造没有可破坏藤蔓墙");
+        // 世界宽度不是 160 整数倍时，默认单块右缘 = worldWidth 仍合法
+        ExploreLevel odd = new ExploreLevel(1, "非整格宽", 1601, 0,
+                60, ground - Player.HEIGHT,
+                List.of(), List.of(), List.of(), List.of(), List.of(), 1500, 0, 30.0);
+        assertEquals(1, odd.rooms().size());
+        assertEquals(1601, odd.rooms().get(0).width());
+    }
+
+    @Test
+    void invalidRoomLayoutsAreRejected() {
+        int ground = GameConfig.GROUND_TOP;
+        // 空列表 / null
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel(1, "x", 1600, 0,
+                60, ground - Player.HEIGHT, List.of(), List.of(), List.of(), List.of(), List.of(),
+                1500, 0, 30.0, List.of(), List.of(), List.of()));
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel(1, "x", 1600, 0,
+                60, ground - Player.HEIGHT, List.of(), List.of(), List.of(), List.of(), List.of(),
+                1500, 0, 30.0, List.of(), List.of(), null));
+        // 缺口（[0,640) 与 [800,1600) 之间有 160px 空档）
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel(1, "x", 1600, 0,
+                60, ground - Player.HEIGHT, List.of(), List.of(), List.of(), List.of(), List.of(),
+                1500, 0, 30.0, List.of(), List.of(), List.of(
+                        new ExploreLevel.Room(0, 640, "a"),
+                        new ExploreLevel.Room(800, 800, "b"))));
+        // 重叠（第二块从 640 开始但第一块宽 800）
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel(1, "x", 1600, 0,
+                60, ground - Player.HEIGHT, List.of(), List.of(), List.of(), List.of(), List.of(),
+                1500, 0, 30.0, List.of(), List.of(), List.of(
+                        new ExploreLevel.Room(0, 800, "a"),
+                        new ExploreLevel.Room(640, 960, "b"))));
+        // 未铺满（只覆盖到 1280）
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel(1, "x", 1600, 0,
+                60, ground - Player.HEIGHT, List.of(), List.of(), List.of(), List.of(), List.of(),
+                1500, 0, 30.0, List.of(), List.of(), List.of(
+                        new ExploreLevel.Room(0, 640, "a"),
+                        new ExploreLevel.Room(640, 640, "b"))));
+        // 越界（右缘超过世界宽）
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel(1, "x", 1600, 0,
+                60, ground - Player.HEIGHT, List.of(), List.of(), List.of(), List.of(), List.of(),
+                1500, 0, 30.0, List.of(), List.of(), List.of(
+                        new ExploreLevel.Room(0, 1600, "a"),
+                        new ExploreLevel.Room(1600, 160, "b"))));
+        // 未对齐 160 的起点
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel(1, "x", 1600, 0,
+                60, ground - Player.HEIGHT, List.of(), List.of(), List.of(), List.of(), List.of(),
+                1500, 0, 30.0, List.of(), List.of(), List.of(
+                        new ExploreLevel.Room(0, 640, "a"),
+                        new ExploreLevel.Room(700, 900, "b"))));
+        // 未对齐 160 的宽度（且右缘 != worldWidth）
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel(1, "x", 1600, 0,
+                60, ground - Player.HEIGHT, List.of(), List.of(), List.of(), List.of(), List.of(),
+                1500, 0, 30.0, List.of(), List.of(), List.of(
+                        new ExploreLevel.Room(0, 400, "a"))));
+        // 空名
+        assertThrows(IllegalArgumentException.class, () -> new ExploreLevel(1, "x", 1600, 0,
+                60, ground - Player.HEIGHT, List.of(), List.of(), List.of(), List.of(), List.of(),
+                1500, 0, 30.0, List.of(), List.of(), List.of(
+                        new ExploreLevel.Room(0, 1600, " "))));
+        // 乱序传入会被排序后接受
+        ExploreLevel shuffled = new ExploreLevel(1, "x", 1600, 0,
+                60, ground - Player.HEIGHT, List.of(), List.of(), List.of(), List.of(), List.of(),
+                1500, 0, 30.0, List.of(), List.of(), List.of(
+                        new ExploreLevel.Room(1280, 320, "c"),
+                        new ExploreLevel.Room(0, 640, "a"),
+                        new ExploreLevel.Room(640, 640, "b")));
+        assertEquals(List.of(0, 640, 1280),
+                List.of(shuffled.rooms().get(0).x(), shuffled.rooms().get(1).x(), shuffled.rooms().get(2).x()));
+    }
+
+    private static int roomIndexOf(ExploreLevel level, int worldX) {
+        List<ExploreLevel.Room> rooms = level.rooms();
+        for (int i = 0; i < rooms.size(); i++) {
+            ExploreLevel.Room r = rooms.get(i);
+            if (worldX >= r.x() && worldX < r.x() + r.width()) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     @Test

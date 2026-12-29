@@ -284,27 +284,27 @@ class ExploreControllerTest {
     // ===================== 小地图迷雾（B 阶段） =====================
 
     @Test
-    void fogStartsWithFirstScreenLitAndReachesFullWhenWalkingAcross() {
+    void fogStartsWithSpawnRoomLitAndReachesFullWhenWalkingAcross() {
         ExploreController c = new ExploreController(ExploreCatalog.level(1));
         ExploreSnapshot.FogView start = c.snapshot().fog();
         assertEquals(10, start.cols());
         assertEquals(4, start.rows());
         assertEquals(40, start.totalCells());
-        assertEquals(20, start.exploredCount(), "开局只点亮第一屏（5 列 × 4 行）");
-        assertEquals(50, start.percent());
+        assertEquals(16, start.exploredCount(), "开局只点亮出生房间（房 1：列 0–3 × 4 行）");
+        assertEquals(40, start.percent());
         assertTrue(start.isExplored(0, 0));
-        assertTrue(start.isExplored(4, 3));
-        assertFalse(start.isExplored(5, 0), "第二屏尚未探索");
+        assertTrue(start.isExplored(3, 3));
+        assertFalse(start.isExplored(4, 0), "房 2 尚未进入");
         assertFalse(start.isExplored(9, 3));
+        assertEquals(-1, c.snapshot().revealedRoom(), "构造期点亮不触发闪边");
+        assertEquals(-1, c.snapshot().roomRevealedAtMs());
 
-        c.input().setRight(true);
-        for (int i = 0; i < 1200; i++) {
-            c.stepFrame();
-        }
+        grabKeyThenWalkRightFromStart(c);
         ExploreSnapshot.FogView end = c.snapshot().fog();
-        assertEquals(40, end.exploredCount(), "走到最右侧应点亮整张图");
+        assertEquals(40, end.exploredCount(), "走进全部房间后应点亮整张图");
         assertEquals(100, end.percent());
         assertTrue(end.isExplored(9, 3));
+        assertEquals(2, c.snapshot().revealedRoom(), "最后新点亮的是房 3");
         assertEquals(40, c.explored().cardinality());
     }
 
@@ -312,37 +312,226 @@ class ExploreControllerTest {
     void persistedFogIsRestoredOnRestartAndOnlyGrows() {
         ExploreLevel level = ExploreCatalog.level(1);
         ExploreController first = new ExploreController(level);
-        first.input().setRight(true);
-        for (int i = 0; i < 1200; i++) {
-            first.stepFrame();
-        }
+        grabKeyThenWalkRightFromStart(first);
         BitSet saved = first.explored();
         assertEquals(40, saved.cardinality());
 
-        // 重开同一关（带存档迷雾）：从出生点开始，但已探索区域保留
+        // 重开同一关（带存档迷雾）：从出生点开始，但已探索房间保留
         ExploreController second = new ExploreController(level, -1, saved);
         ExploreSnapshot.FogView f = second.snapshot().fog();
         assertEquals(0, second.camX(), "重开相机回到起点");
         assertEquals(40, f.exploredCount());
         assertEquals(100, f.percent());
-        assertTrue(f.isExplored(9, 0), "旧存档里探索过的远处理论格应保留");
+        assertTrue(f.isExplored(9, 0), "旧存档里探索过的房间格应保留");
         // 控制器取的是副本：外部改 saved 不影响本局
         saved.clear();
         assertEquals(40, second.snapshot().fog().exploredCount());
 
-        // 带部分迷雾重开：开局视野并入旧位图，只增不减
+        // 带部分迷雾重开（旧档只在房 3 亮一格）：房 3 整块补齐 + 出生房 1 点亮，只增不减
         BitSet partial = new BitSet();
         partial.set(ExploreFogIndex(9, 1, 10));
         ExploreController third = new ExploreController(level, -1, partial);
         ExploreSnapshot.FogView pf = third.snapshot().fog();
         assertTrue(pf.isExplored(9, 1), "旧存档的远格保留");
-        assertTrue(pf.isExplored(0, 0), "开局视野照常点亮");
-        assertEquals(21, pf.exploredCount(), "20 格开局视野 + 1 格旧存档 = 21");
+        assertTrue(pf.isExplored(8, 0), "旧档沾到一格的房 3 应整块补齐");
+        assertTrue(pf.isExplored(0, 0), "出生房间照常点亮");
+        assertFalse(pf.isExplored(4, 0), "没沾到的房 2 不扩散");
+        assertEquals(24, pf.exploredCount(), "房 3 补齐 8 格 + 出生房 1 的 16 格 = 24");
+        assertEquals(60, pf.percent());
+        assertEquals(-1, third.snapshot().revealedRoom(), "旧档补齐不触发闪边");
+        assertEquals(-1, third.snapshot().roomRevealedAtMs());
         // 超出格网的位会被裁掉
         BitSet dirty = new BitSet();
         dirty.set(0, 200);
         ExploreController fourth = new ExploreController(level, -1, dirty);
         assertEquals(40, fourth.snapshot().fog().exploredCount());
+    }
+
+    @Test
+    void revealedRoomIsRecordedWhenEnteringNewRoom() {
+        ExploreController c = new ExploreController(ExploreCatalog.level(1));
+        Player p = c.player();
+        assertEquals(-1, c.snapshot().revealedRoom());
+        assertEquals(-1, c.snapshot().roomRevealedAtMs());
+
+        // 走进房 2 [640,1280)：整块点亮到 80%，记录新点亮房间与时刻
+        p.x = 640;
+        p.y = 492;
+        p.vy = 0;
+        p.onGround = true;
+        c.stepFrame();
+        ExploreSnapshot s2 = c.snapshot();
+        assertEquals(1, s2.revealedRoom(), "新点亮房 2 的下标为 1");
+        assertEquals(c.elapsedMs(), s2.roomRevealedAtMs(), "应记录点亮时刻");
+        assertEquals(32, s2.fog().exploredCount());
+        assertEquals(80, s2.fog().percent());
+        assertTrue(s2.fog().isExplored(4, 0));
+        assertTrue(s2.fog().isExplored(7, 3));
+        assertFalse(s2.fog().isExplored(8, 0));
+
+        // 在房 2 内继续走：不刷新新点亮事件
+        double firstRevealAt = s2.roomRevealedAtMs();
+        for (int i = 0; i < 5; i++) {
+            c.stepFrame();
+        }
+        assertEquals(1, c.snapshot().revealedRoom());
+        assertEquals(firstRevealAt, c.snapshot().roomRevealedAtMs(), "已亮房间不重复记录事件");
+
+        // 走进房 3 [1280,1600)：100%，事件更新
+        p.x = 1280;
+        p.y = 492;
+        p.onGround = true;
+        p.vy = 0;
+        c.stepFrame();
+        ExploreSnapshot s3 = c.snapshot();
+        assertEquals(2, s3.revealedRoom());
+        assertTrue(s3.roomRevealedAtMs() > firstRevealAt);
+        assertEquals(40, s3.fog().exploredCount());
+        assertEquals(100, s3.fog().percent());
+        assertTrue(s3.fog().isExplored(9, 3));
+    }
+
+    @Test
+    void restartFromCheckpointLightsItsRoomOnly() {
+        ExploreController c = new ExploreController(ExploreCatalog.level(1), 0);
+        ExploreSnapshot.FogView f = c.snapshot().fog();
+        assertEquals(16, f.exploredCount(), "从检查点 830 重开只点亮房 2（16 格）");
+        assertEquals(40, f.percent());
+        assertTrue(f.isExplored(4, 0));
+        assertTrue(f.isExplored(7, 3));
+        assertFalse(f.isExplored(0, 0), "房 1 未点亮");
+        assertFalse(f.isExplored(8, 0), "房 3 未点亮");
+        assertEquals(-1, c.snapshot().revealedRoom(), "重开构造期点亮不触发闪边");
+    }
+
+    /** 测试辅助：拾取第 1 关高台上的钥匙（打开闸门）并让玩家无敌，再从出生点一路向右走完。 */
+    private static void grabKeyThenWalkRightFromStart(ExploreController c) {
+        ExploreLevel level = c.level();
+        ExploreLevel.KeySpot key = level.keys().get(0);
+        Player p = c.player();
+        p.x = key.x();
+        p.y = key.y();
+        p.vy = 0;
+        c.stepFrame();
+        assertTrue(c.isKeyTaken(0), "高台上的钥匙应可拾取");
+        assertTrue(c.isGateOpen(0), "拾取钥匙后对应闸门应开启");
+        p.x = level.spawnX();
+        p.y = level.spawnY();
+        p.onGround = true;
+        p.vy = 0;
+        p.invincibleFrames = 100_000;
+        c.input().setRight(true);
+        for (int i = 0; i < 1200; i++) {
+            c.stepFrame();
+        }
+    }
+
+    // ===================== 轻量探索元素（A 阶段） =====================
+
+    @Test
+    void pearlsAreOptionalAndCountedOnce() {
+        ExploreLevel level = ExploreCatalog.level(1);
+        ExploreController c = new ExploreController(level);
+        assertEquals(3, c.snapshot().pearlsTotal());
+        assertEquals(0, c.pearlsCollected());
+        Player p = c.player();
+        for (int i = 0; i < level.pearls().size(); i++) {
+            ExploreLevel.CoinSpot ps = level.pearls().get(i);
+            p.x = ps.x();
+            p.y = ps.y();
+            p.vy = 0;
+            c.stepFrame();
+            assertEquals(i + 1, c.pearlsCollected(), "碰到晶石应计数");
+            assertTrue(c.snapshot().pearls().get(i).collected());
+        }
+        // 离开再回来不会重复计数
+        ExploreLevel.CoinSpot first = level.pearls().get(0);
+        p.x = first.x();
+        p.y = first.y();
+        p.vy = 0;
+        c.stepFrame();
+        assertEquals(3, c.pearlsCollected());
+        long collectedViews = c.snapshot().pearls().stream()
+                .filter(ExploreSnapshot.PearlView::collected).count();
+        assertEquals(3, collectedViews);
+    }
+
+    @Test
+    void lockedGateBlocksPlayerUntilKeyIsCollected() {
+        ExploreLevel level = ExploreCatalog.level(1);
+        ExploreController c = new ExploreController(level);
+        ExploreLevel.KeyGate gate = level.gates().get(0);
+        Player p = c.player();
+        p.invincibleFrames = 100_000;
+        p.x = 1100;
+        p.y = GameConfig.GROUND_TOP - Player.HEIGHT;
+        p.onGround = true;
+        c.input().setRight(true);
+        for (int i = 0; i < 200; i++) {
+            c.stepFrame();
+        }
+        assertEquals(gate.x() - p.width, p.x, "未持钥匙时闸门应把玩家横向挡在左侧");
+        assertTrue(c.snapshot().gates().get(0).locked());
+        assertTrue(c.snapshot().gateBlockedAtMs() >= 0, "撞上闸门应记录提示时刻");
+
+        // 到高台拾取钥匙：对应闸门立即开启
+        ExploreLevel.KeySpot key = level.keys().get(0);
+        p.x = key.x();
+        p.y = key.y();
+        p.vy = 0;
+        c.stepFrame();
+        assertTrue(c.isKeyTaken(0));
+        assertTrue(c.isGateOpen(0));
+        assertFalse(c.snapshot().gates().get(0).locked());
+        assertTrue(c.snapshot().keyTakenAtMs() >= 0);
+
+        // 回到门前继续向右：这次能穿过原闸门位置
+        p.x = 1100;
+        p.y = GameConfig.GROUND_TOP - Player.HEIGHT;
+        p.onGround = true;
+        p.vy = 0;
+        for (int i = 0; i < 240 && p.x < gate.x() + gate.width() + 120; i++) {
+            c.stepFrame();
+        }
+        assertTrue(p.x > gate.x() + gate.width(), "持钥匙后应能通过闸门");
+    }
+
+    @Test
+    void checkpointRestartBeyondGateTreatsItAsOpen() {
+        ExploreLevel level = new ExploreLevel(1, "闸门重开测试", 1600, 0,
+                60, GameConfig.GROUND_TOP - Player.HEIGHT,
+                List.of(),
+                List.of(new Checkpoint(300, GameConfig.GROUND_TOP - Checkpoint.DEFAULT_HEIGHT)),
+                List.of(), List.of(), List.of(),
+                1500, 0, 30.0,
+                List.of(new ExploreLevel.KeySpot(100, GameConfig.GROUND_TOP - ExploreLevel.KEY_HEIGHT)),
+                List.of(new ExploreLevel.KeyGate(200, 300, 40, 240)));
+        ExploreController retry = new ExploreController(level, 0);
+        assertTrue(retry.isKeyTaken(0), "检查点在闸门右侧时重开应视为已开门");
+        assertTrue(retry.isGateOpen(0));
+        assertFalse(retry.snapshot().gates().get(0).locked());
+    }
+
+    @Test
+    void pausedControllerFreezesPhysicsAndTimerUntilResumed() {
+        ExploreController c = new ExploreController(ExploreCatalog.level(1));
+        Player p = c.player();
+        c.input().setRight(true);
+        c.setPaused(true);
+        double t0 = c.elapsedMs();
+        int x0 = p.x;
+        for (int i = 0; i < 120; i++) {
+            c.stepFrame();
+        }
+        assertEquals(t0, c.elapsedMs(), "暂停期间计时不走");
+        assertEquals(x0, p.x, "暂停期间玩家不移动");
+        assertTrue(c.isPaused());
+        c.setPaused(false);
+        for (int i = 0; i < 10; i++) {
+            c.stepFrame();
+        }
+        assertTrue(p.x > x0, "恢复后应继续移动");
+        assertTrue(c.elapsedMs() > t0);
     }
 
     private static int ExploreFogIndex(int col, int row, int cols) {
@@ -351,7 +540,8 @@ class ExploreControllerTest {
 
     @Test
     void hurtAndRespawnKeepFogUntouched() {
-        // 专用关卡：出生点 60、检查点 200、一只从 600 向左走的乌龟，终点悬在右上角不挡路
+        // 专用关卡：出生点 60、检查点 200、一只从 600 向左走的乌龟，终点悬在右上角不挡路；
+        // 房间块按 640/640/320 划分（与第 1 关一致），便于验证迷雾不回退
         ExploreLevel level = new ExploreLevel(1, "迷雾重生测试", 1600, 0,
                 60, GameConfig.GROUND_TOP - Player.HEIGHT,
                 List.of(),
@@ -359,11 +549,15 @@ class ExploreControllerTest {
                 List.of(new ExploreLevel.Section(0, List.of(
                         new ExploreLevel.EnemySpawn(EnemyKind.TURTLE, 600, GameConfig.GROUND_TOP - Turtle.HEIGHT, -1)))),
                 List.of(), List.of(),
-                1500, 0, 30.0);
+                1500, 0, 30.0, List.of(), List.of(),
+                List.of(new ExploreLevel.Room(0, 640, "a"),
+                        new ExploreLevel.Room(640, 640, "b"),
+                        new ExploreLevel.Room(1280, 320, "c")));
         ExploreController c = new ExploreController(level);
         Player p = c.player();
         ExploreSnapshot.FogView start = c.snapshot().fog();
-        assertEquals(20, start.exploredCount(), "开局点亮第一屏 20 格");
+        assertEquals(16, start.exploredCount(), "开局点亮出生房间（房 1）16 格");
+        assertEquals(40, start.percent());
 
         // 等乌龟预警结束入场，再走到检查点激活它
         for (int i = 0; i < 80; i++) {
@@ -375,7 +569,7 @@ class ExploreControllerTest {
         c.stepFrame();
         assertEquals(0, c.activeCheckpoint(), "检查点应已激活");
         int fogBefore = c.snapshot().fog().exploredCount();
-        assertEquals(20, fogBefore);
+        assertEquals(16, fogBefore, "仍在房 1 内，迷雾不变");
 
         // 强制撞一次乌龟：扣 1 条命并从检查点重生，迷雾格数保持不变
         p.invincibleFrames = 0;
@@ -388,6 +582,7 @@ class ExploreControllerTest {
         assertEquals(c.respawnX(), p.x, "应回到最近检查点");
         assertEquals(fogBefore, c.snapshot().fog().exploredCount(), "重生不应清空或减少已探索迷雾");
         assertTrue(c.snapshot().fog().isExplored(0, 0));
+        assertFalse(c.snapshot().fog().isExplored(4, 0), "房 2 仍未点亮");
         assertFalse(c.snapshot().fog().isExplored(9, 0));
     }
 }

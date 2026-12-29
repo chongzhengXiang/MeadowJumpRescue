@@ -37,6 +37,7 @@ import mygame.model.CoopLevel;
 import mygame.model.CoopProgress;
 import mygame.model.CoopProgressStore;
 import mygame.model.ExploreCatalog;
+import mygame.model.ExploreFog;
 import mygame.model.ExploreLevel;
 import mygame.model.ExploreProgress;
 import mygame.model.ExploreProgressStore;
@@ -51,6 +52,7 @@ import mygame.model.Player;
 import mygame.model.StageSpec;
 import mygame.model.Wallet;
 import mygame.model.WalletStore;
+import mygame.model.Weapon;
 import mygame.view.CoopRenderer;
 import mygame.view.ExploreRenderer;
 import mygame.view.GameRenderer;
@@ -223,11 +225,33 @@ public final class GameScreen extends JPanel {
     /** 探索闯关当前关卡编号与失败重试时要恢复的检查点（-1 = 从出生点）。 */
     private int exploreLevelNo = 1;
     private int exploreRetryCheckpoint = -1;
+    /** 入口页选中的武器（D 阶段：三把全开，默认短刃；只记在内存里，不写存档）。 */
+    private Weapon exploreWeapon = Weapon.SWORD;
+    /** 选关页当前光标关卡（1 起；C1 选关页：←/→ 切换，结算后停在本局关卡）。 */
+    private int exploreSelectIndex = 1;
     /** 探索闯关结算数据。 */
     private int exploreCoinsCollected;
     private int exploreCoinsTotal;
+    private int explorePearlsCollected;
+    private int explorePearlsTotal;
     private double exploreTimeSec;
     private boolean exploreNewBest;
+    /** 结算评价：本局星数（0~3）、逐颗点亮已响过颗数、开始时刻（毫秒）。 */
+    private int exploreStars;
+    private int exploreStarsSounded;
+    private long exploreClearAtMs;
+    /** 结算后的下一关编号；0 表示没有可去的下一关（重玩本关）。 */
+    private int exploreNextLevel;
+    /** 结算小字：本局武器击败数 / 踩踏击杀数。 */
+    private int exploreKills;
+    private int exploreStomps;
+    /** C2：本局结算时的藤蔓墙破坏情况（第 1 关 wallsTotal=0，不显示破墙统计）。 */
+    private int exploreWallsBroken;
+    private int exploreWallsTotal;
+    /** Tab 全屏地图是否打开（打开期间控制器暂停）。 */
+    private boolean exploreMapOpen;
+    /** Tab 键是否按着（防自动重复连开连关）。 */
+    private boolean exploreTabHeld;
 
     private final Timer uiTimer;
 
@@ -346,6 +370,8 @@ public final class GameScreen extends JPanel {
                     handleExploreSettlement(snap);
                 }
             }
+        } else if (phase == Phase.EXPLORE_CLEAR) {
+            tickExploreStars();
         }
         repaint();
     }
@@ -786,7 +812,7 @@ public final class GameScreen extends JPanel {
                 && exploreProgress.mergeExplored(snap.levelNumber(), snap.fog().explored());
     }
 
-    /** 进入探索闯关照例页（A 阶段只有 1 关试跑关）。 */
+    /** 进入探索闯关选关页（光标停在 1..LEVEL_COUNT 范围内）。 */
     private void openExploreSelect() {
         stopController();
         stopCoop();
@@ -795,6 +821,9 @@ public final class GameScreen extends JPanel {
         exploreSnap = null;
         explorePrevSnap = null;
         exploreRetryCheckpoint = -1;
+        exploreMapOpen = false;
+        exploreTabHeld = false;
+        exploreSelectIndex = Math.max(1, Math.min(ExploreCatalog.LEVEL_COUNT, exploreSelectIndex));
         phase = Phase.EXPLORE_SELECT;
     }
 
@@ -805,6 +834,11 @@ public final class GameScreen extends JPanel {
 
     /** 开始（或重试）探索闯关第 {@code levelNumber} 关；{@code startCheckpoint} ≥ 0 时从该检查点开始。 */
     private void startExplore(int levelNumber, int startCheckpoint) {
+        startExplore(levelNumber, startCheckpoint, exploreWeapon);
+    }
+
+    /** 开始（或重试）探索闯关第 {@code levelNumber} 关，并带入指定武器。 */
+    private void startExplore(int levelNumber, int startCheckpoint, Weapon weapon) {
         int n = Math.max(1, Math.min(ExploreCatalog.LEVEL_COUNT, levelNumber));
         stopController();
         stopCoop();
@@ -812,14 +846,18 @@ public final class GameScreen extends JPanel {
         stopExplore(); // 停旧局时先保存旧局迷雾，再开新局
         ExploreLevel level = ExploreCatalog.level(n);
         exploreLevelNo = n;
+        exploreSelectIndex = n;
         exploreRetryCheckpoint = startCheckpoint;
+        exploreWeapon = weapon == null ? Weapon.SWORD : weapon;
         // 恢复该关已探索的迷雾位图（重进 / 失败重试 / 中途退出再进都保留已点亮区域）
-        explore = new ExploreController(level, startCheckpoint, exploreProgress.exploredOf(n));
+        explore = new ExploreController(level, startCheckpoint, exploreProgress.exploredOf(n), exploreWeapon);
         explore.input().clear();
         exploreSnap = explore.snapshot();
         explorePrevSnap = null;
         exploreJumpHeld = false;
         exploreJumpAtMs = -10_000L;
+        exploreMapOpen = false;
+        exploreTabHeld = false;
         explore.start();
         phase = Phase.EXPLORE_PLAYING;
     }
@@ -850,9 +888,56 @@ public final class GameScreen extends JPanel {
         if (snap.activeCheckpoint() != prev.activeCheckpoint() && snap.activeCheckpoint() >= 0) {
             AudioEngine.play(SoundId.EQUIP);
         }
+        if (snap.pearlsCollected() > prev.pearlsCollected()) {
+            AudioEngine.play(SoundId.STAR);
+        }
+        if (keyCountOf(snap) > keyCountOf(prev)) {
+            AudioEngine.play(SoundId.EQUIP);
+        }
+        // A 阶段战斗音效：短刃 / 长枪起手帧、短弓出箭帧、命中（weaponKills 增加）、空箭袋按 J
+        ExploreSnapshot.WeaponView curW = snap.weapon();
+        ExploreSnapshot.WeaponView prevW = prev.weapon();
+        if (curW != null && curW.weapon() != null) {
+            int curFrame = curW.attackFrame();
+            int prevFrame = prevW == null ? -1 : prevW.attackFrame();
+            boolean frameAdvanced = curFrame >= 0 && curFrame != prevFrame;
+            if (curW.weapon() == Weapon.BOW) {
+                if (frameAdvanced && curFrame == Weapon.BOW.startup()) {
+                    AudioEngine.play(SoundId.BOW);
+                }
+            } else if (frameAdvanced && curFrame == 0) {
+                AudioEngine.play(curW.weapon() == Weapon.SPEAR ? SoundId.THRUST : SoundId.SWING);
+            }
+        }
+        if (snap.weaponKills() > prev.weaponKills()) {
+            AudioEngine.play(SoundId.HIT);
+        }
+        if (snap.attackDenied() && !prev.attackDenied()) {
+            AudioEngine.play(SoundId.UI_BACK);
+        }
     }
 
-    /** 探索本局结束：停控制器、记录最佳进度与探索迷雾并落盘，切到过关 / 失败浮层。 */
+    private static int keyCountOf(ExploreSnapshot snap) {
+        int n = 0;
+        for (ExploreSnapshot.KeyView kv : snap.keys()) {
+            if (kv.collected()) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** 探索过关浮层：星星逐颗点亮并各响一声（首颗 480ms 后、每颗间隔 420ms，与双人评星一致）。 */
+    private void tickExploreStars() {
+        long elapsed = System.currentTimeMillis() - exploreClearAtMs;
+        int want = elapsed < 480 ? 0 : (int) Math.min(exploreStars, (elapsed - 480) / 420 + 1);
+        while (exploreStarsSounded < want) {
+            exploreStarsSounded++;
+            AudioEngine.play(SoundId.STAR);
+        }
+    }
+
+    /** 探索本局结束：停控制器、记录星级评价与探索迷雾并落盘，切到过关 / 失败浮层。 */
     private void handleExploreSettlement(ExploreSnapshot snap) {
         ExploreController finished = explore;
         explore = null;
@@ -865,12 +950,29 @@ public final class GameScreen extends JPanel {
         exploreTimeSec = Math.round(snap.elapsedMs() / 100.0) / 10.0;
         exploreCoinsCollected = snap.coinsCollected();
         exploreCoinsTotal = snap.coinsTotal();
+        explorePearlsCollected = snap.pearlsCollected();
+        explorePearlsTotal = snap.pearlsTotal();
+        exploreKills = snap.weaponKills();
+        exploreStomps = snap.stomps();
+        exploreWallsBroken = snap.wallsBroken();
+        exploreWallsTotal = snap.wallsTotal();
+        exploreMapOpen = false;
+        exploreTabHeld = false;
+        exploreSelectIndex = exploreLevelNo;
         if (snap.outcome() == GameState.Outcome.CLEARED) {
-            boolean changed = exploreProgress.recordClear(exploreLevelNo, exploreTimeSec, exploreCoinsCollected);
+            ExploreLevel level = ExploreCatalog.level(exploreLevelNo);
+            int stars = ExploreProgress.computeStars(level, exploreTimeSec, explorePearlsCollected);
+            boolean changed = exploreProgress.recordClear(exploreLevelNo, stars, exploreTimeSec,
+                    exploreCoinsCollected, explorePearlsCollected);
             if ((changed || fogChanged) && !exploreProgressStore.save(exploreProgress)) {
                 notice = "探索闯关进度保存失败，旧存档已保留";
             }
             exploreNewBest = changed;
+            exploreStars = stars;
+            exploreStarsSounded = 0;
+            exploreClearAtMs = System.currentTimeMillis();
+            exploreNextLevel = exploreLevelNo < ExploreCatalog.LEVEL_COUNT
+                    && exploreProgress.isUnlocked(exploreLevelNo + 1) ? exploreLevelNo + 1 : 0;
             exploreRetryCheckpoint = -1;
             AudioEngine.play(SoundId.CLEAR);
             phase = Phase.EXPLORE_CLEAR;
@@ -879,6 +981,9 @@ public final class GameScreen extends JPanel {
                 notice = "探索闯关进度保存失败，旧存档已保留";
             }
             exploreNewBest = false;
+            exploreStars = 0;
+            exploreStarsSounded = 0;
+            exploreNextLevel = 0;
             // 失败后重试从最近激活的检查点开始
             exploreRetryCheckpoint = snap.activeCheckpoint();
             AudioEngine.play(SoundId.FAIL);
@@ -886,13 +991,13 @@ public final class GameScreen extends JPanel {
         }
     }
 
+    /** 主菜单探索卡片记录：与双人卡片同风格（总星数 + 已通关关数）。 */
     private String exploreRecordText() {
         if (exploreProgress.clearedCount() <= 0) {
-            return "尚未通关";
+            return "★ 0 / " + ExploreCatalog.MAX_STARS + " · 尚未通关";
         }
-        ExploreLevel lv = ExploreCatalog.level(1);
-        return "最佳 " + GameRenderer.oneDecimal(exploreProgress.bestTimeOf(1)) + " 秒 · 金币 "
-                + exploreProgress.bestCoinsOf(1) + "/" + lv.coins().size();
+        return "★ " + exploreProgress.totalStars() + " / " + ExploreCatalog.MAX_STARS
+                + "\n已通关 " + exploreProgress.clearedCount() + " / " + ExploreCatalog.LEVEL_COUNT + " 关";
     }
 
     // ===================== 键盘 =====================
@@ -974,7 +1079,14 @@ public final class GameScreen extends JPanel {
             case EXPLORE_SELECT -> handleExploreSelectKey(code);
             case EXPLORE_PLAYING -> handleExplorePlayingKey(code);
             case EXPLORE_CLEAR -> {
-                if (code == KeyEvent.VK_ENTER || code == KeyEvent.VK_SPACE || code == KeyEvent.VK_R) {
+                if (code == KeyEvent.VK_ENTER || code == KeyEvent.VK_SPACE) {
+                    AudioEngine.play(SoundId.UI_CONFIRM);
+                    if (exploreNextLevel > 0) {
+                        startExplore(exploreNextLevel, -1, exploreWeapon);
+                    } else {
+                        startExplore(exploreLevelNo);
+                    }
+                } else if (code == KeyEvent.VK_R) {
                     AudioEngine.play(SoundId.UI_CONFIRM);
                     startExplore(exploreLevelNo);
                 } else if (code == KeyEvent.VK_ESCAPE) {
@@ -1579,20 +1691,66 @@ public final class GameScreen extends JPanel {
         }
     }
 
-    /** 探索闯关照例页：Enter / Space 开始第 1 关，Esc 回主菜单。 */
+    /** 探索选关页：←/→ 或 A/D 切关卡、Q/E 切武器、Enter / Space 开始、Esc 回主菜单。 */
     private void handleExploreSelectKey(int code) {
-        if (code == KeyEvent.VK_ENTER || code == KeyEvent.VK_SPACE) {
-            AudioEngine.play(SoundId.UI_CONFIRM);
-            startExplore(1);
+        if (code == KeyEvent.VK_LEFT || code == KeyEvent.VK_A) {
+            moveExploreSelect(-1);
+        } else if (code == KeyEvent.VK_RIGHT || code == KeyEvent.VK_D) {
+            moveExploreSelect(1);
+        } else if (code == KeyEvent.VK_Q) {
+            exploreWeapon = exploreWeapon.cycle(-1);
+            AudioEngine.play(SoundId.UI_MOVE);
+        } else if (code == KeyEvent.VK_E) {
+            exploreWeapon = exploreWeapon.cycle(1);
+            AudioEngine.play(SoundId.UI_MOVE);
+        } else if (code == KeyEvent.VK_ENTER || code == KeyEvent.VK_SPACE) {
+            if (exploreProgress.isUnlocked(exploreSelectIndex)) {
+                AudioEngine.play(SoundId.UI_CONFIRM);
+                startExplore(exploreSelectIndex, -1, exploreWeapon);
+            } else {
+                AudioEngine.play(SoundId.UI_BACK);
+                notice = "先通关第 " + (exploreSelectIndex - 1) + " 关才能解锁本关";
+            }
         } else if (code == KeyEvent.VK_ESCAPE) {
             AudioEngine.play(SoundId.UI_BACK);
             phase = Phase.MENU;
         }
     }
 
-    /** 探索闯关键位：←/→ 或 A/D 移动、空格/W/↑ 跳、S/↓ 下穿、Esc 放弃本关回入口页。 */
+    /** 选关页左右移动光标：在 1..LEVEL_COUNT 循环；只有 1 关时不动、不发声。 */
+    private void moveExploreSelect(int delta) {
+        if (ExploreCatalog.LEVEL_COUNT <= 1) {
+            return;
+        }
+        exploreSelectIndex = Math.floorMod(exploreSelectIndex - 1 + delta, ExploreCatalog.LEVEL_COUNT) + 1;
+        clearExploreSelectNotice();
+        AudioEngine.play(SoundId.UI_MOVE);
+    }
+
+    /** 鼠标点关卡卡时同样移动光标；清掉上次「未解锁」提示（存档失败提示不清）。 */
+    private void clearExploreSelectNotice() {
+        if (notice.startsWith("先通关第")) {
+            notice = "";
+        }
+    }
+
+    /** 探索闯关键位：←/→ 或 A/D 移动、空格/W/↑ 跳、S/↓ 下穿、Tab 全屏地图、Esc 放弃本关回入口页。 */
     private void handleExplorePlayingKey(int code) {
         if (explore == null) {
+            return;
+        }
+        if (code == KeyEvent.VK_TAB) {
+            if (!exploreTabHeld) {
+                exploreTabHeld = true;
+                setExploreMapOpen(!exploreMapOpen);
+            }
+            return;
+        }
+        if (exploreMapOpen) {
+            // 地图打开期间：Esc 只关地图，其余按键忽略（游戏已暂停）
+            if (code == KeyEvent.VK_ESCAPE) {
+                setExploreMapOpen(false);
+            }
             return;
         }
         switch (code) {
@@ -1606,6 +1764,7 @@ public final class GameScreen extends JPanel {
                 }
             }
             case KeyEvent.VK_DOWN, KeyEvent.VK_S -> explore.input().setDown(true);
+            case KeyEvent.VK_J -> explore.input().setAttack(true);
             case KeyEvent.VK_ESCAPE -> {
                 AudioEngine.play(SoundId.UI_BACK);
                 openExploreSelect();
@@ -1615,6 +1774,36 @@ public final class GameScreen extends JPanel {
                 // 其它键忽略
             }
         }
+    }
+
+    /** 开关 Tab 全屏地图：打开时清空移动输入并暂停控制器逻辑，关闭时恢复。 */
+    private void setExploreMapOpen(boolean open) {
+        if (exploreMapOpen == open) {
+            return;
+        }
+        exploreMapOpen = open;
+        if (explore != null) {
+            if (open) {
+                clearExploreMoveInput();
+                explore.setPaused(true);
+            } else {
+                explore.setPaused(false);
+            }
+        }
+        AudioEngine.play(open ? SoundId.UI_CONFIRM : SoundId.UI_BACK);
+    }
+
+    /** 清空探索模式移动 / 跳跃输入（打开地图时冻结按键，避免关地图后角色继续走）。 */
+    private void clearExploreMoveInput() {
+        if (explore == null) {
+            return;
+        }
+        explore.input().setLeft(false);
+        explore.input().setRight(false);
+        explore.input().setDown(false);
+        explore.input().setJump(false);
+        explore.input().setAttack(false);
+        exploreJumpHeld = false;
     }
 
     /** 探索闯关跳跃瞬发音效：按下瞬间角色站在地面才响，帧快照的 justJumped 在时间窗内去重。 */
@@ -1639,6 +1828,8 @@ public final class GameScreen extends JPanel {
                 explore.input().setJump(false);
             }
             case KeyEvent.VK_DOWN, KeyEvent.VK_S -> explore.input().setDown(false);
+            case KeyEvent.VK_J -> explore.input().setAttack(false);
+            case KeyEvent.VK_TAB -> exploreTabHeld = false;
             default -> {
                 // 其它键忽略
             }
@@ -1757,10 +1948,37 @@ public final class GameScreen extends JPanel {
                 }
             }
             case EXPLORE_SELECT -> {
+                Rectangle[] wcards = exploreWeaponCards();
+                Weapon[] allWeapons = Weapon.values();
+                for (int i = 0; i < wcards.length; i++) {
+                    if (wcards[i].contains(mx, my)) {
+                        if (exploreWeapon != allWeapons[i]) {
+                            exploreWeapon = allWeapons[i];
+                            AudioEngine.play(SoundId.UI_CONFIRM);
+                        }
+                        return;
+                    }
+                }
+                Rectangle[] lcards = exploreLevelCards();
+                for (int i = 0; i < lcards.length; i++) {
+                    if (lcards[i].contains(mx, my)) {
+                        if (exploreSelectIndex != i + 1) {
+                            exploreSelectIndex = i + 1;
+                            clearExploreSelectNotice();
+                            AudioEngine.play(SoundId.UI_CONFIRM);
+                        }
+                        return;
+                    }
+                }
                 Rectangle[] bs = exploreSelectButtons();
                 if (bs[0].contains(mx, my)) {
-                    AudioEngine.play(SoundId.UI_CONFIRM);
-                    startExplore(1);
+                    if (exploreProgress.isUnlocked(exploreSelectIndex)) {
+                        AudioEngine.play(SoundId.UI_CONFIRM);
+                        startExplore(exploreSelectIndex, -1, exploreWeapon);
+                    } else {
+                        AudioEngine.play(SoundId.UI_BACK);
+                        notice = "先通关第 " + (exploreSelectIndex - 1) + " 关才能解锁本关";
+                    }
                 } else if (bs[1].contains(mx, my)) {
                     AudioEngine.play(SoundId.UI_BACK);
                     phase = Phase.MENU;
@@ -1770,7 +1988,11 @@ public final class GameScreen extends JPanel {
                 Rectangle[] bs = exploreClearButtons();
                 if (bs[0].contains(mx, my)) {
                     AudioEngine.play(SoundId.UI_CONFIRM);
-                    startExplore(exploreLevelNo);
+                    if (exploreNextLevel > 0) {
+                        startExplore(exploreNextLevel, -1, exploreWeapon);
+                    } else {
+                        startExplore(exploreLevelNo);
+                    }
                 } else if (bs[1].contains(mx, my)) {
                     AudioEngine.play(SoundId.UI_BACK);
                     openExploreSelect();
@@ -1877,10 +2099,38 @@ public final class GameScreen extends JPanel {
     }
 
     /** 探索闯关照例页两个按钮：开始探索 / 返回主菜单。 */
+    /** 探索选关页关卡卡片：按关卡数自适应居中排成一行（卡 200×140、间距 16；C1 单关居中，最多 3 张一行）。 */
+    private static Rectangle[] exploreLevelCards() {
+        final int w = 200;
+        final int h = 140;
+        final int gap = 16;
+        int n = ExploreCatalog.LEVEL_COUNT;
+        int x0 = (800 - (n * w + (n - 1) * gap)) / 2;
+        Rectangle[] rs = new Rectangle[n];
+        for (int i = 0; i < n; i++) {
+            rs[i] = new Rectangle(x0 + i * (w + gap), 84, w, h);
+        }
+        return rs;
+    }
+
+    /** 探索选关页按钮：开始探索 / 返回主菜单（y 430~472，在武器卡下方）。 */
     private static Rectangle[] exploreSelectButtons() {
         return new Rectangle[]{
-                new Rectangle(216, 468, 170, 44),
-                new Rectangle(414, 468, 170, 44)};
+                new Rectangle(216, 430, 170, 42),
+                new Rectangle(414, 430, 170, 42)};
+    }
+
+    /** 探索选关页武器选择条：三张 160×74 卡片居中（y 342~416），在关卡详情面板下方、按钮上方。 */
+    private static Rectangle[] exploreWeaponCards() {
+        final int w = 160;
+        final int h = 74;
+        final int gap = 12;
+        int x0 = (800 - (3 * w + 2 * gap)) / 2;
+        Rectangle[] rs = new Rectangle[3];
+        for (int i = 0; i < rs.length; i++) {
+            rs[i] = new Rectangle(x0 + i * (w + gap), 342, w, h);
+        }
+        return rs;
     }
 
     /** 探索闯关过关浮层两个按钮：再玩一次 / 返回入口页。 */
@@ -2817,6 +3067,9 @@ public final class GameScreen extends JPanel {
             return;
         }
         ExploreRenderer.draw(g2, exploreSnap);
+        if (exploreMapOpen) {
+            ExploreRenderer.drawFullMap(g2, exploreSnap);
+        }
     }
 
     /** 探索过关 / 失败浮层垫底：最后一帧宽世界画面 + 半透明暗幕。 */
@@ -2837,74 +3090,198 @@ public final class GameScreen extends JPanel {
         g2.fillRect(0, 0, 800, 600);
         g2.setFont(F_H2);
         g2.setColor(WHITE);
-        drawCentered(g2, "探索闯关", 400, 52);
+        drawCentered(g2, "探索闯关 · 选择关卡", 400, 46);
         g2.setFont(F_BODY);
         g2.setColor(MUTED);
-        drawCentered(g2, "向右延伸的宽地图 · 中途检查点 · 抵达最右侧终点旗过关", 400, 78);
+        drawCentered(g2, "总星数 ★ " + exploreProgress.totalStars() + " / " + ExploreCatalog.MAX_STARS
+                + "    已通关 " + exploreProgress.clearedCount() + " / " + ExploreCatalog.LEVEL_COUNT
+                + "    过关后解锁下一关", 400, 68);
 
-        ExploreLevel level = ExploreCatalog.level(1);
-        SceneTheme scene = Scenes.all().get(Math.floorMod(level.themeIndex(), Scenes.all().size()));
-        int enemyCount = 0;
-        for (ExploreLevel.Section sec : level.sections()) {
-            enemyCount += sec.spawns().size();
+        // 关卡卡片行：每张显示主题、关卡名、历史最高星、最佳记录与探索度；未解锁显示锁
+        Rectangle[] cards = exploreLevelCards();
+        for (int i = 0; i < cards.length; i++) {
+            int n = i + 1;
+            ExploreLevel level = ExploreCatalog.level(n);
+            SceneTheme scene = Scenes.all().get(Math.floorMod(level.themeIndex(), Scenes.all().size()));
+            Rectangle r = cards[i];
+            boolean unlocked = exploreProgress.isUnlocked(n);
+            boolean selected = n == exploreSelectIndex;
+            int cx = r.x + r.width / 2;
+            g2.setColor(!unlocked ? new Color(0x182B3F) : (selected ? PANEL_SEL : PANEL));
+            g2.fillRoundRect(r.x, r.y, r.width, r.height, 14, 14);
+            g2.setStroke(new BasicStroke(selected ? 3f : 1.5f));
+            g2.setColor(selected ? ACCENT : BORDER);
+            g2.drawRoundRect(r.x, r.y, r.width, r.height, 14, 14);
+            g2.setStroke(new BasicStroke(1f));
+            // 场景三色条
+            if (!unlocked) {
+                g2.setColor(new Color(0x2C4258));
+                g2.fillRoundRect(cx - 40, r.y + 10, 80, 4, 4, 4);
+            } else {
+                int[] seg = {scene.grassColors()[0], scene.grassColors()[1], scene.dirtColors()[1]};
+                for (int k = 0; k < seg.length; k++) {
+                    g2.setColor(new Color(seg[k]));
+                    g2.fillRect(cx - 42 + k * 28, r.y + 10, 28, 4);
+                }
+            }
+            g2.setFont(F_SMALL);
+            g2.setColor(unlocked ? MUTED : new Color(0x5B7086));
+            drawCentered(g2, "第 " + n + " 关 · " + scene.name(), cx, r.y + 30);
+            g2.setFont(F_CARD);
+            g2.setColor(unlocked ? (selected ? ACCENT : WHITE) : new Color(0x6B8095));
+            drawCentered(g2, level.name(), cx, r.y + 54);
+            if (!unlocked) {
+                // 锁图标（与双人选关页同画法）
+                g2.setColor(new Color(0x4E647A));
+                g2.fillRoundRect(cx - 14, r.y + 72, 28, 22, 6, 6);
+                g2.setStroke(new BasicStroke(3f));
+                g2.drawArc(cx - 10, r.y + 54, 20, 26, 0, 180);
+                g2.setStroke(new BasicStroke(1f));
+                g2.setFont(F_BODY);
+                g2.setColor(new Color(0x7E93A8));
+                drawCentered(g2, "未解锁", cx, r.y + 112);
+                drawCentered(g2, "先通过第 " + (n - 1) + " 关", cx, r.y + 130);
+                continue;
+            }
+            drawStars(g2, cx, r.y + 80, exploreProgress.starsOf(n), ExploreCatalog.STARS_PER_LEVEL, 18);
+            g2.setFont(F_SMALL);
+            if (exploreProgress.isCleared(n)) {
+                g2.setColor(WHITE);
+                drawCentered(g2, "最佳 " + GameRenderer.oneDecimal(exploreProgress.bestTimeOf(n))
+                        + " 秒 · 金币 " + exploreProgress.bestCoinsOf(n) + "/" + level.coins().size(),
+                        cx, r.y + 102);
+                g2.setColor(MUTED);
+                drawCentered(g2, "晶石 " + exploreProgress.bestPearlsOf(n) + "/" + level.pearls().size()
+                        + " · 探索 " + exploreProgress.explorationPercent(n) + "%", cx, r.y + 122);
+            } else {
+                g2.setColor(MUTED);
+                drawCentered(g2, "尚未通关 · 探索 " + exploreProgress.explorationPercent(n) + "%",
+                        cx, r.y + 102);
+                drawCentered(g2, "金币 " + level.coins().size() + " · 晶石 " + level.pearls().size()
+                        + " · 敌人 " + totalEnemies(level), cx, r.y + 122);
+            }
         }
-        Rectangle card = new Rectangle(140, 96, 520, 240);
+
+        // 选中关卡详情面板
+        Rectangle detail = new Rectangle(100, 236, 600, 80);
         g2.setColor(PANEL);
-        g2.fillRoundRect(card.x, card.y, card.width, card.height, 16, 16);
-        g2.setStroke(new BasicStroke(2f));
+        g2.fillRoundRect(detail.x, detail.y, detail.width, detail.height, 12, 12);
+        g2.setStroke(new BasicStroke(1.5f));
         g2.setColor(BORDER);
-        g2.drawRoundRect(card.x, card.y, card.width, card.height, 16, 16);
+        g2.drawRoundRect(detail.x, detail.y, detail.width, detail.height, 12, 12);
         g2.setStroke(new BasicStroke(1f));
-        // 场景三色条
-        int[] seg = {scene.grassColors()[0], scene.grassColors()[1], scene.dirtColors()[1]};
-        for (int k = 0; k < seg.length; k++) {
-            g2.setColor(new Color(seg[k]));
-            g2.fillRect(400 - 96 + k * 64, card.y + 14, 64, 5);
-        }
-        g2.setFont(F_H2);
-        g2.setColor(ACCENT);
-        drawCentered(g2, "第 " + level.id() + " 关 · " + level.name(), 400, card.y + 52);
-        g2.setFont(F_SMALL);
-        g2.setColor(MUTED);
-        drawCentered(g2, "场景：" + scene.name() + " · 世界宽度 " + level.worldWidth() + "px（"
-                + (level.worldWidth() / 800) + " 屏）· 金币 " + level.coins().size()
-                + " 枚 · 检查点 " + level.checkpoints().size() + " 个 · 敌人 " + enemyCount + " 只", 400, card.y + 78);
-        g2.setColor(BORDER);
-        g2.fillRect(card.x + 40, card.y + 92, card.width - 80, 1);
 
-        g2.setFont(F_BODY);
-        if (exploreProgress.isCleared(level.id())) {
-            g2.setColor(GREEN);
-            drawCentered(g2, "最佳记录：最佳用时 " + GameRenderer.oneDecimal(exploreProgress.bestTimeOf(level.id()))
-                    + " 秒 · 最多金币 " + exploreProgress.bestCoinsOf(level.id()) + " / " + level.coins().size(),
-                    400, card.y + 118);
-        } else {
-            g2.setColor(MUTED);
-            drawCentered(g2, "尚未通关 —— 去点亮第一面检查点旗吧", 400, card.y + 118);
-        }
+        int sel = exploreSelectIndex;
+        ExploreLevel selLevel = ExploreCatalog.level(sel);
+        SceneTheme selScene = Scenes.all().get(Math.floorMod(selLevel.themeIndex(), Scenes.all().size()));
+        boolean selUnlocked = exploreProgress.isUnlocked(sel);
+        boolean selCleared = exploreProgress.isCleared(sel);
         g2.setFont(F_SMALL);
-        g2.setColor(new Color(0xBFD3E6));
-        String[] tips = {
-                "检查点：碰触旗子即激活，受伤后从最近检查点重生",
-                "已拾取金币保留，已触发的区段不再重复刷怪",
-                "3 颗心用尽即失败，抵达最右侧终点旗过关"};
-        int ty = card.y + 152;
-        for (String tip : tips) {
-            drawCentered(g2, tip, 400, ty);
-            ty += 24;
+        g2.setColor(ACCENT);
+        drawCentered(g2, "第 " + sel + " 关「" + selLevel.name() + "」 · " + selScene.name()
+                + " · " + selLevel.worldWidth() + "px（" + (selLevel.worldWidth() / 800) + " 屏）"
+                + " · 金币 " + selLevel.coins().size() + " · 晶石 " + selLevel.pearls().size()
+                + " · 检查点 " + selLevel.checkpoints().size() + " · 敌人 " + totalEnemies(selLevel)
+                + (selLevel.walls().isEmpty() ? "" : " · 藤蔓墙 " + selLevel.walls().size()),
+                400, detail.y + 22);
+
+        if (!selUnlocked) {
+            g2.setFont(F_SMALL);
+            g2.setColor(new Color(0xFFC857));
+            drawCentered(g2, "本关未解锁 —— 先通过第 " + (sel - 1) + " 关", 400, detail.y + 47);
+            g2.setColor(MUTED);
+            drawCentered(g2, "过关后自动解锁下一关，进度写入探索存档", 400, detail.y + 68);
+        } else {
+            // 三星条件逐项对照历史最佳：过关 1★ / 用时 ≤ par +1★ / 集齐晶石 +1★
+            Color done = GREEN;
+            Color todo = new Color(0x7E93A8);
+            Color near = new Color(0xFFC857);
+            double best = exploreProgress.bestTimeOf(sel);
+            int totalPearls = selLevel.pearls().size();
+            int bestPearls = exploreProgress.bestPearlsOf(sel);
+            boolean timeStar = selCleared && best > 0 && best <= selLevel.parTimeSec();
+            boolean pearlStar = selCleared && totalPearls > 0 && bestPearls >= totalPearls;
+            String[] parts = {
+                    selCleared ? "过关 √（1★）" : "过关（1★）",
+                    "用时 ≤ " + GameRenderer.oneDecimal(selLevel.parTimeSec()) + " 秒"
+                            + (selCleared && best > 0 ? "（最佳 " + GameRenderer.oneDecimal(best) + " 秒）" : "")
+                            + " +1★" + (timeStar ? " √" : ""),
+                    totalPearls > 0
+                            ? "集齐晶石 " + bestPearls + "/" + totalPearls + " +1★" + (pearlStar ? " √" : "")
+                            : "本关无晶石"
+            };
+            Color[] colors = {
+                    selCleared ? done : todo,
+                    !selCleared ? todo : (timeStar ? done : near),
+                    !selCleared ? todo : (pearlStar ? done : near)
+            };
+            drawCenteredParts(g2, 400, detail.y + 47, parts, colors);
+
+            g2.setFont(F_SMALL);
+            g2.setColor(MUTED);
+            int cells = ExploreFog.cols(selLevel.worldWidth()) * ExploreFog.rows();
+            drawCentered(g2, "本关探索度 " + exploreProgress.explorationPercent(sel)
+                    + "%（" + exploreProgress.exploredCount(sel) + "/" + cells + " 格）"
+                    + (selCleared ? " · 历史最高 ★ " + exploreProgress.starsOf(sel) + " / "
+                            + ExploreCatalog.STARS_PER_LEVEL : " · 尚未通关"),
+                    400, detail.y + 68);
         }
+
+        // 武器选择条（D 阶段：三把全开，选一把带入关卡）
+        paintExploreWeaponCards(g2);
 
         Rectangle[] bs = exploreSelectButtons();
-        drawButton(g2, bs[0], "开始探索 (Enter)", GREEN);
+        drawButton(g2, bs[0], selUnlocked ? "开始探索 (Enter)" : "通关第 " + (sel - 1) + " 关解锁",
+                selUnlocked ? GREEN : MUTED);
         drawButton(g2, bs[1], "返回主菜单 (Esc)", MUTED);
         g2.setFont(F_BODY);
         g2.setColor(MUTED);
-        drawCentered(g2, "Enter / 空格 开始    Esc 返回主菜单    鼠标点击按钮", 400, 552);
+        drawCentered(g2, "←/→ 或 A/D 选择关卡    Q/E 切换武器    Enter 开始    Esc 返回主菜单", 400, 492);
+        g2.setFont(F_SMALL);
+        g2.setColor(new Color(0xBFD3E6));
+        drawCentered(g2, "检查点碰触激活，受伤回旗子重生（金币保留、区段不回刷）· Tab 看全屏地图 · 3 心用尽即失败", 400, 514);
+        drawCentered(g2, "J 攻击：短刃近战 / 长枪贯穿 / 短弓远程（箭袋 12，碰检查点补满）· 高台藏晶石；钥匙开闸门，武器破藤墙", 400, 532);
         if (!notice.isBlank()) {
             g2.setFont(F_SMALL);
             g2.setColor(new Color(0xFFC857));
-            drawCentered(g2, notice, 400, 580);
+            drawCentered(g2, notice, 400, 558);
         }
+    }
+
+    /** 探索选关页的武器选择条：三张卡片，选中者高亮描边。 */
+    private void paintExploreWeaponCards(Graphics2D g2) {
+        Rectangle[] cards = exploreWeaponCards();
+        Weapon[] all = Weapon.values();
+        g2.setFont(F_SMALL);
+        g2.setColor(MUTED);
+        drawCentered(g2, "选择武器（Q/E 切换，也可鼠标点击）", 400, 334);
+        for (int i = 0; i < cards.length; i++) {
+            Rectangle r = cards[i];
+            boolean selected = all[i] == exploreWeapon;
+            g2.setColor(selected ? new Color(0x22384E) : PANEL);
+            g2.fillRoundRect(r.x, r.y, r.width, r.height, 12, 12);
+            g2.setStroke(new BasicStroke(selected ? 2.5f : 1.5f));
+            g2.setColor(selected ? ACCENT : BORDER);
+            g2.drawRoundRect(r.x, r.y, r.width, r.height, 12, 12);
+            g2.setStroke(new BasicStroke(1f));
+            String[] lines = exploreWeaponCardLines(all[i]);
+            g2.setFont(F_H2);
+            g2.setColor(selected ? ACCENT : WHITE);
+            drawCentered(g2, all[i].label(), r.x + r.width / 2, r.y + 24);
+            g2.setFont(F_SMALL);
+            g2.setColor(selected ? WHITE : MUTED);
+            drawCentered(g2, lines[0], r.x + r.width / 2, r.y + 44);
+            g2.setColor(new Color(0xBFD3E6));
+            drawCentered(g2, lines[1], r.x + r.width / 2, r.y + 62);
+        }
+    }
+
+    private static String[] exploreWeaponCardLines(Weapon w) {
+        return switch (w) {
+            case SWORD -> new String[]{"近战 · 快砍", "18 帧 · 贴身压制"};
+            case SPEAR -> new String[]{"中距 · 贯穿", "26 帧 · 一枪穿排"};
+            case BOW -> new String[]{"远程 · 箭袋 12", "射程 420 · 检查点补箭"};
+        };
     }
 
     private void paintExploreClearOverlay(Graphics2D g2) {
@@ -2915,29 +3292,51 @@ public final class GameScreen extends JPanel {
         drawCentered(g2, "过关！", 400, 188);
         g2.setFont(F_H2);
         g2.setColor(WHITE);
-        drawCentered(g2, "探索闯关 · 第 " + exploreLevelNo + " 关 · " + level.name(), 400, 224);
-        g2.setFont(F_H2);
-        g2.setColor(new Color(0x8FD05F));
-        drawCentered(g2, "抵达终点旗", 400, 264);
+        drawCentered(g2, "探索闯关 · 第 " + exploreLevelNo + " 关 · " + level.name(), 400, 222);
+        // 星级：按 exploreStarsSounded 逐颗点亮（tickExploreStars 推进并各响一声）
+        drawStars(g2, 400, 268, exploreStarsSounded, ExploreCatalog.STARS_PER_LEVEL, 34);
+
+        // 三星条件明细：本局实际结果逐项对照
+        boolean gotTime = exploreTimeSec > 0 && exploreTimeSec <= level.parTimeSec();
+        boolean gotPearls = explorePearlsTotal > 0 && explorePearlsCollected >= explorePearlsTotal;
+        Color done = new Color(0x8FD05F);
+        Color miss = new Color(0x7E93A8);
+        String[] parts = {
+                "过关 1★ √",
+                "用时 ≤ " + GameRenderer.oneDecimal(level.parTimeSec()) + " 秒 +1★" + (gotTime ? " √" : " ×"),
+                "集齐晶石 " + explorePearlsCollected + "/" + explorePearlsTotal + " +1★"
+                        + (gotPearls ? " √" : " ×")
+        };
+        Color[] colors = {done, gotTime ? done : miss, gotPearls ? done : miss};
+        g2.setFont(F_SMALL);
+        drawCenteredParts(g2, 400, 296, parts, colors);
+
         g2.setFont(F_BODY);
         g2.setColor(WHITE);
-        drawCentered(g2, "用时：" + GameRenderer.oneDecimal(exploreTimeSec)
-                + " 秒    金币：" + exploreCoinsCollected + " / " + exploreCoinsTotal, 400, 300);
+        drawCentered(g2, "用时 " + GameRenderer.oneDecimal(exploreTimeSec) + " 秒    金币 "
+                + exploreCoinsCollected + " / " + exploreCoinsTotal + "    晶石 "
+                + explorePearlsCollected + " / " + explorePearlsTotal, 400, 322);
         g2.setFont(F_SMALL);
         g2.setColor(MUTED);
         drawCentered(g2, "全程 " + level.worldWidth() + "px · 检查点 " + level.checkpoints().size()
-                + " 个 · 敌人 " + totalEnemies(level) + " 只", 400, 324);
+                + " 个 · 敌人 " + totalEnemies(level) + " 只 · 武器击败 " + exploreKills
+                + " · 踩踏 " + exploreStomps
+                + (exploreWallsTotal > 0 ? " · 破墙 " + exploreWallsBroken + "/" + exploreWallsTotal : ""),
+                400, 346);
         g2.setFont(F_BODY);
         g2.setColor(exploreNewBest ? new Color(0xFFD24A) : MUTED);
-        drawCentered(g2, exploreNewBest ? "刷新最佳记录，已保存探索进度" : "与历史最佳持平，进度未变化", 400, 352);
+        int bestStars = exploreProgress.starsOf(exploreLevelNo);
+        drawCentered(g2, exploreNewBest
+                ? "刷新最佳记录（★ " + bestStars + " / " + ExploreCatalog.STARS_PER_LEVEL + "），已保存探索进度"
+                : "历史最高 ★ " + bestStars + " / " + ExploreCatalog.STARS_PER_LEVEL + "，进度未变化", 400, 370);
         if (!notice.isBlank()) {
             g2.setFont(F_SMALL);
             g2.setColor(new Color(0xFFC857));
             drawCentered(g2, notice, 400, 394);
         }
         Rectangle[] bs = exploreClearButtons();
-        drawButton(g2, bs[0], "再玩一次 (Enter)", GREEN);
-        drawButton(g2, bs[1], "返回入口页 (Esc)", MUTED);
+        drawButton(g2, bs[0], exploreNextLevel > 0 ? "下一关 (Enter)" : "再玩一次 (Enter)", GREEN);
+        drawButton(g2, bs[1], "返回选关页 (Esc)", MUTED);
     }
 
     private void paintExploreFailOverlay(Graphics2D g2) {
@@ -2955,6 +3354,7 @@ public final class GameScreen extends JPanel {
         g2.setFont(F_SMALL);
         g2.setColor(MUTED);
         drawCentered(g2, "已拾金币：" + exploreCoinsCollected + " / " + exploreCoinsTotal
+                + "    晶石：" + explorePearlsCollected + " / " + explorePearlsTotal
                 + "    用时：" + GameRenderer.oneDecimal(exploreTimeSec) + " 秒", 400, 294);
         g2.setColor(new Color(0xFFD24A));
         String cpLine = exploreRetryCheckpoint >= 0
@@ -2967,7 +3367,7 @@ public final class GameScreen extends JPanel {
         }
         Rectangle[] bs = exploreFailButtons();
         drawButton(g2, bs[0], exploreRetryCheckpoint >= 0 ? "从检查点重试 (Enter)" : "重新挑战 (Enter)", GREEN);
-        drawButton(g2, bs[1], "返回入口页 (Esc)", MUTED);
+        drawButton(g2, bs[1], "返回选关页 (Esc)", MUTED);
     }
 
     private static int totalEnemies(ExploreLevel level) {
@@ -3279,6 +3679,25 @@ public final class GameScreen extends JPanel {
         g2.setColor(new Color(0x4A6278));
         g2.drawString(emptyPart, x + fm.stringWidth(filledPart), baseline);
         g2.setFont(old);
+    }
+
+    /** 居中绘制多段不同颜色的文字（同一基线、段间留固定空隙；字体取 g2 当前字体）。 */
+    private static void drawCenteredParts(Graphics2D g2, int cx, int baseline, String[] parts, Color[] colors) {
+        FontMetrics fm = g2.getFontMetrics();
+        int gap = 16;
+        int total = 0;
+        for (int i = 0; i < parts.length; i++) {
+            total += fm.stringWidth(parts[i]);
+            if (i > 0) {
+                total += gap;
+            }
+        }
+        int x = cx - total / 2;
+        for (int i = 0; i < parts.length; i++) {
+            g2.setColor(colors[i]);
+            g2.drawString(parts[i], x, baseline);
+            x += fm.stringWidth(parts[i]) + gap;
+        }
     }
 
     /** 不能出现在行首的标点：折行时宁可略超宽度，也不让标点孤零零落到下一行。 */

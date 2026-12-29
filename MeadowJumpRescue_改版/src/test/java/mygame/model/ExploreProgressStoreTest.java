@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * 探索闯关进度与存档测试：内存记录只增不减、存档格式往返、坏档隔离。
+ * 探索闯关进度与存档测试：内存记录只增不减、星级评价规则、存档格式往返（含旧档兼容）、坏档隔离。
  */
 class ExploreProgressStoreTest {
 
@@ -21,41 +21,160 @@ class ExploreProgressStoreTest {
     void progressKeepsBestValues() {
         ExploreProgress p = new ExploreProgress();
         assertFalse(p.isCleared(1));
+        assertEquals(0, p.starsOf(1));
+        assertEquals(0, p.totalStars());
         assertEquals(0, p.bestTimeOf(1));
         assertEquals(0, p.bestCoinsOf(1));
+        assertEquals(0, p.bestPearlsOf(1));
         assertTrue(p.isUnlocked(1));
 
-        assertTrue(p.recordClear(1, 41.3, 8));
+        assertTrue(p.recordClear(1, 2, 41.3, 8, 1));
         assertTrue(p.isCleared(1));
+        assertEquals(2, p.starsOf(1));
+        assertEquals(2, p.totalStars());
         assertEquals(41.3, p.bestTimeOf(1));
         assertEquals(8, p.bestCoinsOf(1));
+        assertEquals(1, p.bestPearlsOf(1));
         assertEquals(1, p.clearedCount());
 
-        // 更慢且金币更少：不覆盖最佳
-        assertFalse(p.recordClear(1, 55.0, 5));
+        // 更慢且金币更少、星数更低：不覆盖最佳
+        assertFalse(p.recordClear(1, 1, 55.0, 5, 1));
+        assertEquals(2, p.starsOf(1));
         assertEquals(41.3, p.bestTimeOf(1));
         assertEquals(8, p.bestCoinsOf(1));
 
-        // 更快但金币更多：两项都刷新
-        assertTrue(p.recordClear(1, 38.2, 10));
+        // 更快且金币更多：两项都刷新
+        assertTrue(p.recordClear(1, 2, 38.2, 10, 1));
         assertEquals(38.2, p.bestTimeOf(1));
         assertEquals(10, p.bestCoinsOf(1));
 
+        // 只刷新晶石：星数/用时/金币保持历史最佳
+        assertTrue(p.recordClear(1, 2, 45.0, 3, 3));
+        assertEquals(3, p.bestPearlsOf(1));
+        assertEquals(38.2, p.bestTimeOf(1));
+        assertEquals(10, p.bestCoinsOf(1));
+        assertEquals(2, p.starsOf(1));
+
+        // 星级提高但用时更慢：只刷新星级与金币上限
+        assertTrue(p.recordClear(1, 3, 60.0, 11, 3));
+        assertEquals(3, p.starsOf(1));
+        assertEquals(3, p.totalStars());
+        assertEquals(38.2, p.bestTimeOf(1));
+        assertEquals(11, p.bestCoinsOf(1));
+
+        // 完全相同的记录：无变化
+        assertFalse(p.recordClear(1, 3, 60.0, 11, 3));
+
         p.reset();
         assertFalse(p.isCleared(1));
+        assertEquals(0, p.starsOf(1));
+        assertEquals(0, p.totalStars());
+        assertEquals(0, p.bestPearlsOf(1));
         assertEquals(0, p.clearedCount());
+    }
+
+    @Test
+    void computeStarsFollowsRules() {
+        ExploreLevel lv = ExploreCatalog.level(1);
+        assertEquals(3, ExploreCatalog.STARS_PER_LEVEL);
+        assertEquals(ExploreCatalog.LEVEL_COUNT * ExploreCatalog.STARS_PER_LEVEL, ExploreCatalog.MAX_STARS);
+        assertEquals(22.0, lv.parTimeSec());
+
+        // 过关 1★ + 用时 ≤ par（含边界）+ 集齐 3 颗晶石
+        assertEquals(1, ExploreProgress.computeStars(lv, 22.1, 0));
+        assertEquals(2, ExploreProgress.computeStars(lv, 22.0, 0), "用时恰好等于 par 应给星");
+        assertEquals(2, ExploreProgress.computeStars(lv, 30.0, 3), "超时但集齐晶石 = 过关 + 晶石");
+        assertEquals(3, ExploreProgress.computeStars(lv, 22.0, 3), "全达成 3★");
+        assertEquals(2, ExploreProgress.computeStars(lv, 16.9, 2), "少一颗晶石不得第 3 星");
+        assertEquals(1, ExploreProgress.computeStars(lv, 0, 0), "没有有效用时只算过关");
+        // 星数上限 3
+        assertEquals(3, ExploreProgress.computeStars(lv, 5.0, 99));
+
+        // 没有晶石的关卡不白送晶石星（最多 过关 + 用时 = 2★）
+        ExploreLevel noPearls = new ExploreLevel(1, "无晶石关", 1600, 0, 60, 492,
+                java.util.List.of(), java.util.List.of(), java.util.List.of(),
+                java.util.List.of(), java.util.List.of(), 1520, 476, 22.0);
+        assertEquals(2, ExploreProgress.computeStars(noPearls, 10.0, 0));
+        assertEquals(1, ExploreProgress.computeStars(noPearls, 30.0, 0));
     }
 
     @Test
     void formatAndParseRoundTrip() throws Exception {
         ExploreProgress p = new ExploreProgress();
-        p.recordClear(1, 41.3, 9);
+        p.recordClear(1, 2, 16.9, 10, 2);
         String text = ExploreProgressStore.format(p);
         assertTrue(text.startsWith(ExploreProgressStore.MAGIC + "\n"));
+        assertTrue(text.contains("level 1 stars 2 time 16.9 coins 10 pearls 2\n"),
+                "新格式 level 行应包含 stars 与 pearls，实际为:\n" + text);
         ExploreProgress back = ExploreProgressStore.parse(text);
         assertTrue(back.isCleared(1));
-        assertEquals(41.3, back.bestTimeOf(1));
-        assertEquals(9, back.bestCoinsOf(1));
+        assertEquals(2, back.starsOf(1));
+        assertEquals(16.9, back.bestTimeOf(1));
+        assertEquals(10, back.bestCoinsOf(1));
+        assertEquals(2, back.bestPearlsOf(1));
+    }
+
+    @Test
+    void legacyClearedRecordIsUpgradedWithDerivedStars() throws Exception {
+        // 旧档：只有 cleared / time / coins，没有 stars / pearls —— 按用时推导 1~2★，晶石记 0
+        ExploreProgress fast = ExploreProgressStore.parse(
+                "DEEPREEF 1\nlevel 1 cleared 1 time 16.9 coins 10\n");
+        assertTrue(fast.isCleared(1));
+        assertEquals(2, fast.starsOf(1), "16.9 秒 ≤ par 22.0：过关 1★ + 用时 1★");
+        assertEquals(16.9, fast.bestTimeOf(1));
+        assertEquals(10, fast.bestCoinsOf(1));
+        assertEquals(0, fast.bestPearlsOf(1), "旧档无晶石记录，记 0");
+
+        // 保存后自动升级成新格式，再读回保持一致
+        String upgraded = ExploreProgressStore.format(fast);
+        assertTrue(upgraded.contains("level 1 stars 2 time 16.9 coins 10 pearls 0\n"), upgraded);
+        ExploreProgress back = ExploreProgressStore.parse(upgraded);
+        assertEquals(2, back.starsOf(1));
+        assertEquals(0, back.bestPearlsOf(1));
+
+        // 旧档超时：只有过关 1★
+        ExploreProgress slow = ExploreProgressStore.parse(
+                "DEEPREEF 1\nlevel 1 cleared 1 time 30.0 coins 4\n");
+        assertEquals(1, slow.starsOf(1));
+
+        // 旧档 cleared 0：合法但不计进度
+        ExploreProgress notCleared = ExploreProgressStore.parse(
+                "DEEPREEF 1\nlevel 1 cleared 0 time 10.0 coins 0\n");
+        assertFalse(notCleared.isCleared(1));
+        assertEquals(0, notCleared.starsOf(1));
+        assertEquals(0, notCleared.clearedCount());
+    }
+
+    @Test
+    void starsZeroRecordIsAcceptedButIgnored() throws Exception {
+        ExploreProgress p = ExploreProgressStore.parse(
+                "DEEPREEF 1\nlevel 1 stars 0 time 10.0 coins 1 pearls 0\n");
+        assertFalse(p.isCleared(1));
+        assertEquals(0, p.starsOf(1));
+        assertEquals(0, p.bestCoinsOf(1));
+    }
+
+    @Test
+    void malformedNewLevelRecordsAreRejected() {
+        String badStarsHigh = "DEEPREEF 1\nlevel 1 stars 4 time 10.0 coins 1 pearls 0\n";
+        String badStarsLow = "DEEPREEF 1\nlevel 1 stars -1 time 10.0 coins 1 pearls 0\n";
+        String badPearls = "DEEPREEF 1\nlevel 1 stars 2 time 10.0 coins 1 pearls -1\n";
+        String missingPearls = "DEEPREEF 1\nlevel 1 stars 2 time 10.0 coins 1\n";
+        String badCoins = "DEEPREEF 1\nlevel 1 stars 2 time 10.0 coins -1 pearls 0\n";
+        String badTime = "DEEPREEF 1\nlevel 1 stars 2 time abc coins 1 pearls 0\n";
+        String badLevel = "DEEPREEF 1\nlevel 3 stars 2 time 10.0 coins 1 pearls 0\n";
+        String duplicateNew = "DEEPREEF 1\n"
+                + "level 1 stars 2 time 10.0 coins 1 pearls 0\n"
+                + "level 1 stars 1 time 9.0 coins 1 pearls 0\n";
+        String mixedNewAndLegacy = "DEEPREEF 1\n"
+                + "level 1 stars 2 time 10.0 coins 1 pearls 0\n"
+                + "level 1 cleared 1 time 12.0 coins 2\n";
+        String swappedFields = "DEEPREEF 1\nlevel 1 stars 2 time 10.0 pearls 0 coins 1\n";
+        for (String text : java.util.List.of(badStarsHigh, badStarsLow, badPearls, missingPearls,
+                badCoins, badTime, badLevel, duplicateNew, mixedNewAndLegacy, swappedFields)) {
+            assertThrows(InvalidSaveFileException.class, () -> ExploreProgressStore.parse(text),
+                    "应判坏档: " + text);
+        }
     }
 
     @Test
@@ -73,7 +192,7 @@ class ExploreProgressStoreTest {
         assertThrows(InvalidSaveFileException.class, () -> ExploreProgressStore.parse(""));
         assertThrows(InvalidSaveFileException.class, () -> ExploreProgressStore.parse("BADMAGIC 1\n"));
         assertThrows(InvalidSaveFileException.class,
-                () -> ExploreProgressStore.parse("DEEPREEF 1\nlevel 2 cleared 1 time 10.0 coins 1\n"));
+                () -> ExploreProgressStore.parse("DEEPREEF 1\nlevel 3 cleared 1 time 10.0 coins 1\n"));
         assertThrows(InvalidSaveFileException.class,
                 () -> ExploreProgressStore.parse("DEEPREEF 1\nlevel 1 cleared 1 time -3 coins 1\n"));
         assertThrows(InvalidSaveFileException.class,
@@ -91,16 +210,57 @@ class ExploreProgressStoreTest {
     }
 
     @Test
+    void levelTwoStarsAndRecordRoundTrip() throws Exception {
+        ExploreLevel lv2 = ExploreCatalog.level(2);
+        assertEquals(40.0, lv2.parTimeSec());
+        assertEquals(3, ExploreProgress.computeStars(lv2, 40.0, 3), "≤ 40 秒 + 集齐晶石 = 3★");
+        assertEquals(2, ExploreProgress.computeStars(lv2, 40.1, 3), "超时只能拿过关 + 晶石");
+        assertEquals(2, ExploreProgress.computeStars(lv2, 39.9, 2));
+
+        ExploreProgress p = new ExploreProgress();
+        assertFalse(p.isUnlocked(2), "第 2 关需先通关第 1 关");
+        assertTrue(p.recordClear(1, 3, 20.0, 10, 3));
+        assertTrue(p.isUnlocked(2));
+        assertTrue(p.recordClear(2, 2, 39.9, 15, 2));
+        assertEquals(5, p.totalStars());
+        String text = ExploreProgressStore.format(p);
+        assertTrue(text.contains("level 2 stars 2 time 39.9 coins 15 pearls 2\n"), text);
+        ExploreProgress back = ExploreProgressStore.parse(text);
+        assertTrue(back.isCleared(2));
+        assertEquals(2, back.starsOf(2));
+        assertEquals(39.9, back.bestTimeOf(2));
+        assertEquals(15, back.bestCoinsOf(2));
+        assertEquals(2, back.bestPearlsOf(2));
+        assertEquals(5, back.totalStars());
+    }
+
+    @Test
     void saveAndLoadRoundTripInTempDir(@TempDir Path dir) {
         Path file = dir.resolve("explore-progress.txt");
         ExploreProgressStore store = new ExploreProgressStore(file);
         ExploreProgress p = new ExploreProgress();
-        assertTrue(store.save(p.recordClear(1, 39.9, 10) ? p : p));
+        assertTrue(store.save(p.recordClear(1, 1, 21.9, 10, 1) ? p : p));
         ExploreProgress loaded = store.loadOrFresh();
         assertTrue(loaded.isCleared(1));
-        assertEquals(39.9, loaded.bestTimeOf(1));
+        assertEquals(1, loaded.starsOf(1));
+        assertEquals(21.9, loaded.bestTimeOf(1));
         assertEquals(10, loaded.bestCoinsOf(1));
+        assertEquals(1, loaded.bestPearlsOf(1));
         assertTrue(store.save(null) == false);
+
+        // 旧格式文件走 loadOrFresh 也应被兼容读取（不判坏档）
+        Path legacyFile = dir.resolve("legacy-explore-progress.txt");
+        try {
+            Files.writeString(legacyFile, "DEEPREEF 1\nlevel 1 cleared 1 time 18.0 coins 7\n",
+                    StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+        ExploreProgress legacy = new ExploreProgressStore(legacyFile).loadOrFresh();
+        assertTrue(legacy.isCleared(1));
+        assertEquals(2, legacy.starsOf(1));
+        assertEquals(7, legacy.bestCoinsOf(1));
+        assertEquals(0, legacy.bestPearlsOf(1));
     }
 
     @Test
@@ -160,7 +320,7 @@ class ExploreProgressStoreTest {
     @Test
     void formatWritesFogLineAndParseRestoresIt() throws Exception {
         ExploreProgress p = new ExploreProgress();
-        p.recordClear(1, 41.3, 9);
+        p.recordClear(1, 1, 41.3, 9, 0);
         BitSet bits = new BitSet();
         for (int r = 0; r < 4; r++) {
             for (int c = 0; c < 5; c++) {
@@ -172,7 +332,7 @@ class ExploreProgressStoreTest {
 
         String text = ExploreProgressStore.format(p);
         assertTrue(text.startsWith(ExploreProgressStore.MAGIC + "\n"));
-        assertTrue(text.contains("level 1 cleared 1 time 41.3 coins 9\n"));
+        assertTrue(text.contains("level 1 stars 1 time 41.3 coins 9 pearls 0\n"));
         String bitsText = ExploreFog.toBitString(p.exploredOf(1), 1600);
         assertTrue(text.contains("fog 1 cols 10 rows 4 bits " + bitsText + "\n"),
                 "应写出完整位串，实际为:\n" + text);
@@ -225,7 +385,7 @@ class ExploreProgressStoreTest {
         assertThrows(InvalidSaveFileException.class,
                 () -> ExploreProgressStore.parse("DEEPREEF 1\nfog 1 cols 10 rows 4 bits\n"));
         assertThrows(InvalidSaveFileException.class,
-                () -> ExploreProgressStore.parse("DEEPREEF 1\nfog 2 cols 10 rows 4 bits " + zero40 + "\n"));
+                () -> ExploreProgressStore.parse("DEEPREEF 1\nfog 3 cols 10 rows 4 bits " + zero40 + "\n"));
         assertThrows(InvalidSaveFileException.class,
                 () -> ExploreProgressStore.parse("DEEPREEF 1\nfog x cols 10 rows 4 bits " + zero40 + "\n"));
         assertThrows(InvalidSaveFileException.class,

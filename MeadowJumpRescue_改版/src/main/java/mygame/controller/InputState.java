@@ -16,6 +16,9 @@ public final class InputState {
     private volatile boolean sprint;
     private volatile boolean jumpHeld;
     private final AtomicBoolean jumpEdge = new AtomicBoolean(false);
+    /** 攻击键（J）按住状态与按下沿：按下沿只触发一次，不连发。 */
+    private volatile boolean attackHeld;
+    private final AtomicBoolean attackEdge = new AtomicBoolean(false);
     private final AtomicBoolean endRequested = new AtomicBoolean(false);
 
     public void setLeft(boolean v) {
@@ -42,6 +45,19 @@ public final class InputState {
         jumpHeld = held;
     }
 
+    /** 攻击键（探索闯关用）：只在“按下沿”触发一次（按住不连发）。 */
+    public void setAttack(boolean held) {
+        if (held && !attackHeld) {
+            attackEdge.set(true);
+        }
+        attackHeld = held;
+    }
+
+    /** 读出并清掉攻击按下沿（探索控制器每帧第 1 步调用；不影响其它模式的 FrameInput）。 */
+    public boolean takeAttack() {
+        return attackEdge.getAndSet(false);
+    }
+
     /** 主动结算请求（无限模式 Esc / 关卡达标时 Enter 或 Esc）。 */
     public void requestEnd() {
         endRequested.set(true);
@@ -55,6 +71,8 @@ public final class InputState {
         sprint = false;
         jumpHeld = false;
         jumpEdge.set(false);
+        attackHeld = false;
+        attackEdge.set(false);
         endRequested.set(false);
     }
 

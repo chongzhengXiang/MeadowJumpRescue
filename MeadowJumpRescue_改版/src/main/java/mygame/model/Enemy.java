@@ -57,6 +57,14 @@ public abstract class Enemy extends AnimatedSprite {
         alive = false;
     }
 
+    /**
+     * 被武器命中后的处理（探索闯关 D 阶段）：默认与踩踏一致——蝙蝠 / 史莱姆 / 刺猬直接死亡
+     * （刺猬从此可被武器击杀），乌龟沿用缩壳；控制器只会对已入场且未缩壳的敌人调用。
+     */
+    public void onHit() {
+        onStomp();
+    }
+
     /** 是否处于缩壳状态（乌龟专用，其余恒为 false）。 */
     public boolean isShell() {
         return false;

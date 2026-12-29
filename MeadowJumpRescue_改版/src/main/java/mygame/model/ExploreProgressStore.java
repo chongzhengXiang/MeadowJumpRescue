@@ -20,17 +20,21 @@ import java.util.logging.Logger;
  *
  * <pre>
  * DEEPREEF 1
- * level 1 cleared 1 time 41.3 coins 12
+ * level 1 stars 2 time 16.9 coins 10 pearls 2
  * fog 1 cols 10 rows 4 bits 1111100000111110000011111000001111100000
  * </pre>
  *
  * <p>记录行分两类，按关号升序、同关先 level 后 fog：</p>
  * <ul>
- *   <li>{@code level <关号> cleared <0/1> time <秒> coins <枚>}：通关记录（8 字段）；</li>
+ *   <li>{@code level <关号> stars <0~3> time <秒> coins <枚> pearls <颗>}：通关评价记录（10 字段），
+ *       字段顺序与双人 {@code coop-progress.txt} 对齐；星数 &gt; 0 才写（星数 0 的行读取时忽略）；</li>
  *   <li>{@code fog <关号> cols <列> rows <行> bits <0/1串>}：小地图迷雾的已探索位图（8 字段），
  *       位串按行优先逐格 '0'/'1'，长度必须等于 cols×rows；没有任何已探索格时不写。</li>
  * </ul>
- * <p>读取时任何一行结构不合法都按坏档处理：改名为 {@code .corrupt} 并通过 notifier 提示，然后从空进度开始。
+ * <p><b>旧档兼容（C1 之前）</b>：8 字段的 {@code level <关号> cleared <0/1> time <秒> coins <枚>} 仍可读 ——
+ * cleared 为 1 时按当前关卡用 {@link ExploreProgress#computeStars} 推导 1~2★（旧档未记晶石，记 0），
+ * cleared 为 0 的行忽略；下次保存自动改写为新格式。其余任何一行结构不合法都按坏档处理：
+ * 改名为 {@code .corrupt} 并通过 notifier 提示，然后从空进度开始。
  * 唯一的宽容规则：fog 行的 cols/rows 与世界当前格网不一致（例如后续关卡改宽）时忽略该行，不判坏档。</p>
  */
 public class ExploreProgressStore {
@@ -81,11 +85,12 @@ public class ExploreProgressStore {
         StringBuilder sb = new StringBuilder();
         sb.append(MAGIC).append('\n');
         for (int n = 1; n <= ExploreCatalog.LEVEL_COUNT; n++) {
-            if (p.isCleared(n)) {
+            if (p.starsOf(n) > 0) {
                 sb.append("level ").append(n)
-                        .append(" cleared 1")
+                        .append(" stars ").append(p.starsOf(n))
                         .append(" time ").append(String.format(Locale.ROOT, "%.1f", p.bestTimeOf(n)))
                         .append(" coins ").append(p.bestCoinsOf(n))
+                        .append(" pearls ").append(p.bestPearlsOf(n))
                         .append('\n');
             }
             if (p.exploredCount(n) > 0) {
@@ -134,13 +139,66 @@ public class ExploreProgressStore {
         return out;
     }
 
-    /** 解析一行 level 通关记录。 */
+    /** 解析一行 level 通关记录：兼容新 10 字段格式与旧 8 字段格式。 */
     private static void parseLevel(String[] t, String where, ExploreProgress out, Set<Integer> seenLevels)
             throws InvalidSaveFileException {
-        if (t.length != 8 || !"level".equals(t[0]) || !"cleared".equals(t[2])
-                || !"time".equals(t[4]) || !"coins".equals(t[6])) {
+        if (t.length == 10 && "level".equals(t[0]) && "stars".equals(t[2])
+                && "time".equals(t[4]) && "coins".equals(t[6]) && "pearls".equals(t[8])) {
+            parseLevelV2(t, where, out, seenLevels);
+        } else if (t.length == 8 && "level".equals(t[0]) && "cleared".equals(t[2])
+                && "time".equals(t[4]) && "coins".equals(t[6])) {
+            parseLevelLegacy(t, where, out, seenLevels);
+        } else {
             throw new InvalidSaveFileException("bad record format at " + where);
         }
+    }
+
+    /** 新格式：{@code level N stars S time T coins C pearls P}；{@code stars} 0 的行接受但忽略。 */
+    private static void parseLevelV2(String[] t, String where, ExploreProgress out, Set<Integer> seenLevels)
+            throws InvalidSaveFileException {
+        int level;
+        int stars;
+        double time;
+        int coins;
+        int pearls;
+        try {
+            level = Integer.parseInt(t[1]);
+            stars = Integer.parseInt(t[3]);
+            time = Double.parseDouble(t[5]);
+            coins = Integer.parseInt(t[7]);
+            pearls = Integer.parseInt(t[9]);
+        } catch (NumberFormatException e) {
+            throw new InvalidSaveFileException("non-numeric field at " + where, e);
+        }
+        if (level < 1 || level > ExploreCatalog.LEVEL_COUNT) {
+            throw new InvalidSaveFileException("level out of range at " + where + ": " + level);
+        }
+        if (stars < 0 || stars > ExploreCatalog.STARS_PER_LEVEL) {
+            throw new InvalidSaveFileException("stars out of range at " + where + ": " + stars);
+        }
+        if (!Double.isFinite(time) || time < 0) {
+            throw new InvalidSaveFileException("invalid time at " + where + ": " + time);
+        }
+        if (coins < 0) {
+            throw new InvalidSaveFileException("coins out of range at " + where + ": " + coins);
+        }
+        if (pearls < 0) {
+            throw new InvalidSaveFileException("pearls out of range at " + where + ": " + pearls);
+        }
+        if (!seenLevels.add(level)) {
+            throw new InvalidSaveFileException("duplicate level record at " + where + ": " + level);
+        }
+        if (stars > 0) {
+            out.recordClear(level, stars, time, coins, pearls);
+        }
+    }
+
+    /**
+     * 旧格式（C1 之前）：{@code level N cleared F time T coins C}。
+     * cleared 为 1 时按用时推导 1~2★（旧档未记录晶石，记 0）；cleared 为 0 的行忽略。
+     */
+    private static void parseLevelLegacy(String[] t, String where, ExploreProgress out, Set<Integer> seenLevels)
+            throws InvalidSaveFileException {
         int level;
         int clearedFlag;
         double time;
@@ -169,7 +227,8 @@ public class ExploreProgressStore {
             throw new InvalidSaveFileException("duplicate level record at " + where + ": " + level);
         }
         if (clearedFlag == 1) {
-            out.recordClear(level, time, coins);
+            int stars = ExploreProgress.computeStars(ExploreCatalog.level(level), time, 0);
+            out.recordClear(level, stars, time, coins, 0);
         }
     }
 

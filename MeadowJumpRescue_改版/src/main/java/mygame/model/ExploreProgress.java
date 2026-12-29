@@ -4,18 +4,26 @@ import java.util.Arrays;
 import java.util.BitSet;
 
 /**
- * 探索闯关进度（内存模型）：每关是否通关、最快用时、最多金币数、以及小地图迷雾的已探索位图。
+ * 探索闯关进度（内存模型）：每关是否通关、历史最高星数、最快用时、最多金币、最多晶石，
+ * 以及小地图迷雾的已探索位图。
  *
- * <p>与 {@link CoopProgress} 同风格：通关 / 用时 / 金币记录只增不减（用时取最小正值、金币取最大、通关取「或」）；
+ * <p>与 {@link CoopProgress} 同风格：通关 / 星级 / 用时 / 金币 / 晶石记录只增不减
+ * （星数取最大、用时取最小正值、金币与晶石取最大、通关取「或」）；
  * 探索位图只增不减（{@link #mergeExplored} 取并集）。关卡数量由 {@link ExploreCatalog#LEVEL_COUNT} 决定。</p>
+ *
+ * <p>评价（C1）：每关满分 {@link ExploreCatalog#STARS_PER_LEVEL} = 3 星 —— 过关 1★；
+ * 通关用时 ≤ 关卡 {@link ExploreLevel#parTimeSec()} 再 +1★；集齐本关全部晶石再 +1★
+ * （无晶石的关卡不给晶石星）。探索度（小地图百分比）单独统计，不参与星级。</p>
  *
  * <p>探索格网尺寸由关卡世界宽度决定（见 {@link ExploreFog}）：第 1 关 1600px → 10 列 × 4 行 = 40 格。</p>
  */
 public final class ExploreProgress {
 
     private final boolean[] cleared;
+    private final int[] stars;
     private final double[] bestTimeSec;
     private final int[] bestCoins;
+    private final int[] bestPearls;
     /** 每关的已探索位图（下标 = 关号 - 1；位下标 = 行优先格号）。 */
     private final BitSet[] explored;
 
@@ -23,8 +31,10 @@ public final class ExploreProgress {
     public ExploreProgress() {
         int n = ExploreCatalog.LEVEL_COUNT;
         this.cleared = new boolean[n];
+        this.stars = new int[n];
         this.bestTimeSec = new double[n];
         this.bestCoins = new int[n];
+        this.bestPearls = new int[n];
         this.explored = new BitSet[n];
         for (int i = 0; i < n; i++) {
             this.explored[i] = new BitSet();
@@ -43,6 +53,12 @@ public final class ExploreProgress {
         return cleared[levelNumber - 1];
     }
 
+    /** 第 {@code levelNumber} 关的历史最高星数（0~3）。 */
+    public int starsOf(int levelNumber) {
+        check(levelNumber);
+        return stars[levelNumber - 1];
+    }
+
     /** 第 {@code levelNumber} 关的最快通关用时（秒）；未通关为 0。 */
     public double bestTimeOf(int levelNumber) {
         check(levelNumber);
@@ -53,6 +69,12 @@ public final class ExploreProgress {
     public int bestCoinsOf(int levelNumber) {
         check(levelNumber);
         return bestCoins[levelNumber - 1];
+    }
+
+    /** 第 {@code levelNumber} 关的历史最多晶石数。 */
+    public int bestPearlsOf(int levelNumber) {
+        check(levelNumber);
+        return bestPearls[levelNumber - 1];
     }
 
     // ===================== 探索迷雾 =====================
@@ -100,12 +122,15 @@ public final class ExploreProgress {
                 ExploreCatalog.level(levelNumber).worldWidth());
     }
 
+    // ===================== 通关记录 =====================
+
     /**
-     * 记录一次通关：各项分别取历史最佳。
+     * 记录一次通关：星级 / 用时 / 金币 / 晶石各项分别取历史最佳（通关置为已通过）。
      *
-     * @return 是否有任意一项被刷新（用于决定是否需要写盘）
+     * @param starCount 本局星级（0~{@link ExploreCatalog#STARS_PER_LEVEL}，超出会被夹取）
+     * @return 是否有任意一项被刷新（用于决定是否需要写盘与「新纪录」提示）
      */
-    public boolean recordClear(int levelNumber, double timeSec, int coins) {
+    public boolean recordClear(int levelNumber, int starCount, double timeSec, int coins, int pearls) {
         check(levelNumber);
         int i = levelNumber - 1;
         boolean changed = false;
@@ -113,9 +138,19 @@ public final class ExploreProgress {
             cleared[i] = true;
             changed = true;
         }
+        int s = Math.max(0, Math.min(ExploreCatalog.STARS_PER_LEVEL, starCount));
+        if (s > stars[i]) {
+            stars[i] = s;
+            changed = true;
+        }
         int c = Math.max(0, coins);
         if (c > bestCoins[i]) {
             bestCoins[i] = c;
+            changed = true;
+        }
+        int p = Math.max(0, pearls);
+        if (p > bestPearls[i]) {
+            bestPearls[i] = p;
             changed = true;
         }
         if (Double.isFinite(timeSec) && timeSec > 0
@@ -124,6 +159,26 @@ public final class ExploreProgress {
             changed = true;
         }
         return changed;
+    }
+
+    /**
+     * 单关星级（与 {@link CoopProgress#computeStars} 同构）：过关 1★；
+     * 用时不超过 {@link ExploreLevel#parTimeSec()} 再 +1★；
+     * 集齐本关全部晶石再 +1★（没有晶石的关卡不给这一颗，避免白送满星）。
+     */
+    public static int computeStars(ExploreLevel level, double timeSec, int pearls) {
+        if (level == null) {
+            throw new IllegalArgumentException("explore level must not be null");
+        }
+        int s = 1;
+        int totalPearls = level.pearls().size();
+        if (totalPearls > 0 && pearls >= totalPearls) {
+            s++;
+        }
+        if (Double.isFinite(timeSec) && timeSec > 0 && timeSec <= level.parTimeSec()) {
+            s++;
+        }
+        return Math.min(ExploreCatalog.STARS_PER_LEVEL, s);
     }
 
     /** 已通关的关数。 */
@@ -137,9 +192,17 @@ public final class ExploreProgress {
         return n;
     }
 
+    /** 全部关卡已获得的总星数。 */
+    public int totalStars() {
+        int sum = 0;
+        for (int s : stars) {
+            sum += s;
+        }
+        return sum;
+    }
+
     /**
      * 第 {@code levelNumber} 关是否解锁：第 1 关始终解锁，之后需上一关已通关。
-     * A 阶段只有 1 关，恒为 true。
      */
     public boolean isUnlocked(int levelNumber) {
         check(levelNumber);
@@ -149,8 +212,10 @@ public final class ExploreProgress {
     /** 清空为初始状态（测试 / 坏档重置用）。 */
     public void reset() {
         Arrays.fill(cleared, false);
+        Arrays.fill(stars, 0);
         Arrays.fill(bestTimeSec, 0);
         Arrays.fill(bestCoins, 0);
+        Arrays.fill(bestPearls, 0);
         for (BitSet bits : explored) {
             bits.clear();
         }

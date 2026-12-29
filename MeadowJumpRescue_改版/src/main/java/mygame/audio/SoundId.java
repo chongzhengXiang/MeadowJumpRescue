@@ -2,7 +2,7 @@ package mygame.audio;
 
 /**
  * 游戏内全部音效编号。每个编号对应类路径资源 {@code /audio/sfx/} 下的一个 44.1kHz 单声道 16-bit WAV：
- * 13 个程序合成音效 + 由用户提供的「捡金币」MP3 裁剪而成的 {@code sfx_coin.wav}。
+ * 17 个程序合成音效（含 A 阶段 4 个战斗音效）+ 由用户提供的「捡金币」MP3 裁剪而成的 {@code sfx_coin.wav}。
  */
 public enum SoundId {
     /** 起跳。 */
@@ -32,7 +32,15 @@ public enum SoundId {
     /** 界面返回 / 取消。 */
     UI_BACK("sfx_ui_back.wav"),
     /** 装备皮肤 / 购买成功。 */
-    EQUIP("sfx_equip.wav");
+    EQUIP("sfx_equip.wav"),
+    /** 探索闯关·短刃挥砍。 */
+    SWING("sfx_swing.wav"),
+    /** 探索闯关·长枪突刺。 */
+    THRUST("sfx_thrust.wav"),
+    /** 探索闯关·短弓放箭。 */
+    BOW("sfx_bow.wav"),
+    /** 探索闯关·武器命中。 */
+    HIT("sfx_hit.wav");
 
     private final String file;
 
